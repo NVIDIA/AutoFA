@@ -612,7 +612,8 @@ def codex_form(cfg, catalog, *, judge=False):
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         form = _AgentForm(cfg, save_config, judge=judge, catalog=catalog)
         form.start_loading = lambda: None  # Load catalogs explicitly, without a running app.
-        form.harness.move(-1 if judge else 1)  # Judge: "Same as AutoFA" -> Codex.
+        while form.harness.value != "codex":  # Independent of how many harnesses are offered.
+            form.harness.move(1)
         asyncio.run(form.load_models("codex"))
         yield form, pipe
 

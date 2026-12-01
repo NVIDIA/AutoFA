@@ -1482,10 +1482,12 @@ def _run_review(
     check_cancelled()
     backend_arguments(harness)
     runner = _run_claude_judge_session
-    if harness == "codex":
+    if harness in {"codex", "agy"}:
+        from functools import partial
+
         from autofa.metrics.codex_judge import run_codex_judge_session
 
-        runner = run_codex_judge_session
+        runner = partial(run_codex_judge_session, harness=harness)
 
     async def attempts():
         options = dict(kwargs)

@@ -129,7 +129,7 @@ def load_run_spec(path: str | Path) -> RunSpec | TaxonomyWorkflowSpec:
     )
     harness = _optional_choice(
         config_raw.get("harness"),
-        {"codex", "claude"},
+        {"codex", "claude", "agy"},
         "config.harness",
     )
     model = _optional_text(config_raw.get("model"), "config.model")
@@ -343,6 +343,16 @@ def _harness_catalog(harness: str, cli_path: str | None):
                 "Codex readiness check failed: CLI executable not found. Install Codex or set "
                 "AUTOFA_CODEX_CLI, then run `codex login`."
             ) from exc
+    elif harness == "agy":
+        from autofa.harness.agy_acp import find_agy_cli
+
+        try:
+            binary = find_agy_cli(cli_path)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "Antigravity CLI readiness check failed: CLI executable not found. Install "
+                "it or set AUTOFA_AGY_CLI, then run `agy` and sign in."
+            ) from exc
     else:
         from autofa.harness.claude_cli import ensure_claude_auth
 
@@ -353,7 +363,7 @@ def _harness_catalog(harness: str, cli_path: str | None):
     if binary:
         problem = _authentication_status(binary, harness)
         if problem:
-            command = "codex login" if harness == "codex" else "claude auth login"
+            command = {"codex": "codex login", "agy": "agy"}.get(harness, "claude auth login")
             raise RuntimeError(
                 f"{HARNESS_NAMES[harness]} readiness check failed: {problem}. "
                 f"Run `{command}` and retry."

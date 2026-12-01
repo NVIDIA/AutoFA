@@ -363,7 +363,8 @@ def validate_pricing(value: Any) -> dict:
             raise ValueError("Pricing basis must be configured, public or proxy")
         if row.get("basis") in {"public", "proxy"}:
             if (not row.get("retrieved_at")
-                    or not row.get("endpoint") and row["provider"] not in {"codex", "claude"}):
+                    or not row.get("endpoint")
+                    and row["provider"] not in {"codex", "claude", "agy"}):
                 raise ValueError("Public/proxy pricing requires exact endpoint and retrieval date")
             if not _endpoint(row["source"]):
                 raise ValueError("Public/proxy pricing requires a source HTTP(S) URL")

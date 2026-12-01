@@ -278,6 +278,59 @@ async def _load_codex_model_catalog_async(
         )
 
 
+def _parse_agy_catalog(session: Any) -> ModelCatalog:
+    """Read model selectors and each one's effort levels from an ACP session description.
+
+    The model option lists selectors such as ``gemini-4-neon``; the session's model list
+    names each supported pairing as ``<selector>-<effort>``.
+    """
+    options = session.get("configOptions") if isinstance(session, dict) else None
+    by_id = {option.get("id"): option for option in options or [] if isinstance(option, dict)}
+    efforts = [item["value"] for item in (by_id.get("thought_level") or {}).get("options") or []
+               if isinstance(item, dict) and isinstance(item.get("value"), str)]
+    listed = (session.get("models") or {}).get("availableModels") if isinstance(
+        session, dict) else None
+    pairings = {item["modelId"] for item in listed or []
+                if isinstance(item, dict) and isinstance(item.get("modelId"), str)}
+    models: list[HarnessModel] = []
+    seen: set[str] = set()
+    for raw in (by_id.get("model") or {}).get("options") or []:
+        value = raw.get("value") if isinstance(raw, dict) else None
+        if not isinstance(value, str) or not value.strip() or value in seen:
+            continue
+        seen.add(value)
+        name = raw.get("name")
+        levels = tuple(level for level in efforts if f"{value}-{level}" in pairings)
+        models.append(HarnessModel(
+            value=value, display_name=name if isinstance(name, str) and name else value,
+            resolved_model=value, supports_effort=bool(levels), effort_levels=levels,
+            supports_adaptive_thinking=False,
+        ))
+    if not models:
+        return ModelCatalog(
+            error="Antigravity CLI reported no available models. Check its sign-in.")
+    return ModelCatalog(models=tuple(models))
+
+
+async def _load_agy_model_catalog_async(
+    cli_path: str | None = None, *, timeout_s: float = 15.0,
+) -> ModelCatalog:
+    """Open an agy session, without a prompt, to read the models it offers."""
+    from autofa.harness.agy_acp import AgyAcpError, describe_agy_session
+
+    try:
+        return _parse_agy_catalog(await describe_agy_session(cli_path, timeout_s=timeout_s))
+    except TimeoutError:
+        return ModelCatalog(
+            error="Antigravity CLI model discovery timed out. Retry or enter a model ID.")
+    except FileNotFoundError:
+        return ModelCatalog(
+            error="Antigravity CLI was not found. Check the configured CLI path.")
+    except (AgyAcpError, OSError):
+        return ModelCatalog(
+            error="Could not load Antigravity CLI models. Check its sign-in, then retry.")
+
+
 async def load_model_catalog_async(
     cli_path: str | None = None, *, harness: str = "claude", timeout_s: float = 15.0,
 ) -> ModelCatalog:
@@ -290,6 +343,8 @@ async def load_model_catalog_async(
         return await _load_claude_model_catalog_async(cli_path, timeout_s=timeout_s)
     if harness == "codex":
         return await _load_codex_model_catalog_async(cli_path, timeout_s=timeout_s)
+    if harness == "agy":
+        return await _load_agy_model_catalog_async(cli_path, timeout_s=timeout_s)
     return ModelCatalog(error=f"Model discovery is unavailable for harness: {harness}")
 
 

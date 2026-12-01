@@ -324,6 +324,44 @@ def test_codex_preflight_fails_closed_on_authentication_error(monkeypatch) -> No
         agentic_review._preflight_harness("codex", None)
 
 
+def test_agy_preflight_resolves_the_cli_and_fails_closed_on_sign_in(monkeypatch) -> None:
+    monkeypatch.setattr("autofa.harness.agy_acp.find_agy_cli", lambda cli_path: "/usr/bin/agy")
+    monkeypatch.setattr(agentic_review, "_authentication_status",
+                        lambda cli_path, harness: None)
+    assert agentic_review._preflight_harness("agy", None) == "/usr/bin/agy"
+    monkeypatch.setattr(agentic_review, "_authentication_status",
+                        lambda cli_path, harness: "not signed in")
+    with pytest.raises(agentic_review.HarnessNotFoundError,
+                       match="Antigravity CLI is unavailable: not signed in"):
+        agentic_review._preflight_harness("agy", None)
+    with pytest.raises(agentic_review.HarnessNotFoundError, match="unsupported"):
+        agentic_review._preflight_harness("gemini", None)
+
+
+def test_agy_taxonomy_session_uses_restricted_agy_turn(monkeypatch, tmp_path) -> None:
+    seen = {}
+
+    async def run_agy_turn(**kwargs):
+        seen.update(kwargs)
+        denied = await kwargs["call_tool"]("not_a_taxonomy_tool", {})
+        assert denied["success"] is False
+        return SimpleNamespace(thread_id="session-1", turn_id="", status="completed",
+                               error=None, usage={"input_tokens": 3}, retryable=False)
+
+    monkeypatch.setattr("autofa.harness.agy_acp.run_agy_turn", run_agy_turn)
+    monkeypatch.setattr("autofa.harness.codex_app_server.run_codex_turn",
+                        lambda **kwargs: pytest.fail("Must not start Codex"))
+    review = SimpleNamespace(specs=lambda: [("read_evidence", "Read.", {"type": "object"},
+                                             lambda **kwargs: {})], submission=None)
+    session = asyncio.run(agentic_review._run_codex(
+        prompt="classify", system_prompt="system", review=review, model="gemini-4-neon",
+        cli_path="/usr/bin/agy", effort="default", directory=tmp_path, harness="agy"))
+    assert session == {"session_id": "session-1", "turn_id": "", "status": "completed",
+                       "usage": {"input_tokens": 3}}
+    assert seen["restricted"] is True and seen["effort"] is None
+    assert [tool["name"] for tool in seen["tools"]] == ["read_evidence"]
+
+
 def test_claude_accepts_semantic_submission_despite_generic_error_flag() -> None:
     assert not agentic_review._claude_result_incomplete(
         subtype="success", is_error=True, submitted=True

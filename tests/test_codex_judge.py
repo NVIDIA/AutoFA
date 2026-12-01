@@ -150,8 +150,11 @@ def _judge(tmp_path, **kwargs):
     )
 
 
+@pytest.mark.parametrize("harness,backend", [
+    ("codex", "codex_app_server"), ("agy", "agy_acp"),
+])
 def test_codex_runs_compiler_coverage_initial_and_independent_confirmation(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, harness, backend,
 ):
     profile = "contextual"
     calls = []
@@ -168,7 +171,7 @@ def test_codex_runs_compiler_coverage_initial_and_independent_confirmation(
 
     async def run(**kwargs):
         calls.append(kwargs)
-        assert kwargs["restricted"] is True
+        assert kwargs["restricted"] is True and kwargs["harness"] == harness
         assert kwargs["model"] == "same-model" and kwargs["effort"] == "ultra"
         assert "thinking" not in kwargs and kwargs.get("resume") is None
         system = kwargs["system_prompt"]
@@ -200,9 +203,9 @@ def test_codex_runs_compiler_coverage_initial_and_independent_confirmation(
         return _result(text, session)
 
     monkeypatch.setattr(codex_judge, "_run_turn", run)
-    result = _judge(tmp_path, harness="codex", effort="ultra", behavior_strictness=profile)
+    result = _judge(tmp_path, harness=harness, effort="ultra", behavior_strictness=profile)
     assert result["n_yes"] == 1 and result["n_errors"] == 0
-    assert result["backend"] == "codex_app_server" and result["judge_harness"] == "codex"
+    assert result["backend"] == backend and result["judge_harness"] == harness
     assert result["judge_effort"] == "ultra" and result["judge_thinking"] is None
     assert [call["system_prompt"] for call in calls] == [
         claim_compiler.compiler_system_prompt(profile),
@@ -214,8 +217,24 @@ def test_codex_runs_compiler_coverage_initial_and_independent_confirmation(
     assert [session["session_id"] for session in result["sessions"]] == [
         "independent-3", "independent-4",
     ]
-    assert all(session["judge_harness"] == "codex"
+    assert all(session["judge_harness"] == harness
                for session in result["claim_compilation"]["sessions"])
+
+
+def test_agy_turns_drop_the_codex_only_connection_and_item_events(monkeypatch):
+    seen = {}
+
+    async def run(**kwargs):
+        seen.update(kwargs)
+        return _result("reply")
+
+    monkeypatch.setattr("autofa.harness.agy_acp.run_agy_turn", run)
+    monkeypatch.setattr("autofa.harness.codex_app_server.run_codex_turn",
+                        lambda **kwargs: pytest.fail("Must not start Codex"))
+    result = asyncio.run(codex_judge._run_turn(
+        harness="agy", prompt="review", restricted=True, connection=object(),
+        on_event=lambda method, params: None))
+    assert result.text == "reply" and seen == {"prompt": "review", "restricted": True}
 
 
 def test_checkpoint_reuse_requires_same_backend_model_and_effort(tmp_path, monkeypatch):

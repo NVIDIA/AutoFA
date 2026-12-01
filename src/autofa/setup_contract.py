@@ -33,7 +33,7 @@ from autofa.session.recovery import atomic_write_json
 
 _FIELDS = (
     "analysis_outputs", "analysis_focus", "harness", "model", "effort", "thinking",
-    "thinking_budget_tokens", "codex_cli", "claude_cli", "behavior_judge_harness",
+    "thinking_budget_tokens", "codex_cli", "claude_cli", "agy_cli", "behavior_judge_harness",
     "behavior_judge_model", "behavior_judge_effort", "behavior_judge_thinking",
     "behavior_judge_thinking_budget_tokens", "behavior_strictness", "max_rounds",
     "min_failure_modes", "top_x", "campaign_policy", "usage_pricing",
@@ -103,7 +103,7 @@ def monetary_readiness(cfg: Config) -> dict[str, Any]:
         role["billing_status"] = "unverified_until_runtime"
         role["cost_status"] = (
             "token_reference_estimate_available"
-            if rate and role["provider"] in {"codex", "claude"}
+            if rate and role["provider"] in {"codex", "claude", "agy"}
             else "estimated_when_usage_available" if rate else "unverified"
         )
     missing = [{key: role[key] for key in ("role", "provider", "model", "endpoint", "profile")

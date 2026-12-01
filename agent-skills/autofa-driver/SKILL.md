@@ -36,8 +36,8 @@ links against the matching source checkout if this skill was installed as a copy
 - For launching, monitoring, recovery, stopping or local campaign records, read
   [operations.md](references/operations.md).
 - For an unattended campaign, read [scheduled supervision](references/scheduled-supervision.md).
-  Prefer the user's current Codex/Claude session as owner. Establish its goal and acknowledged
-  monitor before launch, including source preparation. Monitoring is optional after launch:
+  Prefer the user's current host session (Codex, Claude Code or Antigravity CLI) as owner.
+  Establish its goal and acknowledged monitor before launch, including source preparation. Monitoring is optional after launch:
   closing the host or pausing monitoring leaves native work running within its agreed limits.
   Support interval changes and later reattachment. Use a separate reviewer only through an
   explicit supported handoff; absent host reviews do not authorize new paid review workers.

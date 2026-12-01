@@ -696,4 +696,8 @@ def get_harness(
         from autofa.harness.codex import CodexHarness
 
         return CodexHarness(model=model, cli_path=cli_path, effort=effort)
+    if name == "agy":
+        from autofa.harness.agy import AgyHarness
+
+        return AgyHarness(model=model, cli_path=cli_path, effort=effort)
     raise ValueError(f"unknown harness: {name}")

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Restricted Codex sessions for claim compilation and audited evidence review."""
+"""Restricted Codex or Antigravity CLI sessions for claim compilation and evidence review."""
 
 from __future__ import annotations
 
@@ -16,7 +16,15 @@ from autofa.metrics.judge_budget import ReviewBudget, ReviewBudgetError, recover
 from autofa.metrics.judge_evidence import EvidenceReview
 
 
-async def _run_turn(**kwargs):
+async def _run_turn(*, harness: str = "codex", **kwargs):
+    if harness == "agy":
+        from autofa.harness.agy_acp import run_agy_turn
+
+        # agy resumes a review by session ID, without a live connection between turns,
+        # and its session updates carry none of the Codex items these sessions watch for.
+        for codex_only in ("connection", "on_event"):
+            kwargs.pop(codex_only, None)
+        return await run_agy_turn(**kwargs)
     from autofa.harness.codex_app_server import run_codex_turn
 
     return await run_codex_turn(**kwargs)
@@ -33,9 +41,11 @@ def _completed_text(result, *, stage: str) -> str:
     return result.text
 
 
-def _session_metadata(result, *, model: str, effort: str | None) -> dict[str, Any]:
+def _session_metadata(
+    result, *, model: str, effort: str | None, harness: str = "codex",
+) -> dict[str, Any]:
     return {
-        "judge_model": model, **judge_reasoning_metadata(harness="codex", effort=effort),
+        "judge_model": model, **judge_reasoning_metadata(harness=harness, effort=effort),
         "session_id": result.thread_id, "turn_id": result.turn_id,
         "subtype": "success" if result.status == "completed" and not result.error else "error",
         "is_error": result.status != "completed" or bool(result.error),
@@ -48,7 +58,7 @@ def _session_metadata(result, *, model: str, effort: str | None) -> dict[str, An
 
 async def run_codex_compiler(
     *, prompt: str, model: str, cli_path: str | None, directory: Path, attempt: int,
-    system_prompt: str, effort: str | None = None,
+    system_prompt: str, effort: str | None = None, harness: str = "codex",
 ) -> str:
     async def deny_tool(name, args):
         return {"success": False,
@@ -58,10 +68,11 @@ async def run_codex_compiler(
         prompt=prompt, system_prompt=system_prompt, model=model, cwd=str(directory),
         cli_path=cli_path, effort=None if effort in (None, "default") else effort,
         tools=[], call_tool=deny_tool, restricted=True, timeout_s=180, max_tool_calls=0,
-        usage_role="compiler",
+        usage_role="compiler", harness=harness,
     )
     (directory / f"session-{attempt}.json").write_text(
-        json.dumps(_session_metadata(result, model=model, effort=effort), indent=2),
+        json.dumps(_session_metadata(result, model=model, effort=effort, harness=harness),
+                   indent=2),
         encoding="utf-8",
     )
     return _completed_text(result, stage="claim compilation")
@@ -102,7 +113,7 @@ def _image_tool_description(name: str, description: str) -> str:
 async def run_codex_judge_session(
     *, prompt: str, cwd: Path, model: str, cli_path: str | None, review: EvidenceReview,
     max_turns: int = 64, system_prompt: str | None = None, resume: str | None = None,
-    effort: str | None = None, budget: ReviewBudget | None = None,
+    effort: str | None = None, budget: ReviewBudget | None = None, harness: str = "codex",
 ) -> str:
     from autofa.metrics.claude_judge import (
         MAX_COMPLETION_REPAIRS,
@@ -118,8 +129,10 @@ async def run_codex_judge_session(
 
     specs = _evidence_tool_specs(review)
     callbacks = {name: fn for name, _description, _schema, fn in specs}
-    tools = [{"name": name, "description": _image_tool_description(name, description),
-              "inputSchema": schema}
+    # The image-forwarding note describes Codex's own exec tool; agy receives MCP images.
+    tools = [{"name": name, "inputSchema": schema,
+              "description": (_image_tool_description(name, description)
+                              if harness == "codex" else description)}
              for name, description, schema, _fn in specs]
     budget = budget or ReviewBudget(review, max_turns)
     tool_calls = 0
@@ -143,7 +156,7 @@ async def run_codex_judge_session(
     async def on_thread(thread_id):
         async with review_lock:
             review.session["session_id"] = thread_id
-            review.record("session_init", session_id=thread_id, judge_harness="codex")
+            review.record("session_init", session_id=thread_id, judge_harness=harness)
 
     async def on_event(method, params):
         item = params.get("item") or {}
@@ -170,12 +183,12 @@ async def run_codex_judge_session(
                 on_thread=on_thread, on_event=on_event, max_tool_calls=budget.remaining,
                 connection=connection,
                 timeout_s=budget.remaining_seconds,
-                usage_role="judge",
+                usage_role="judge", harness=harness,
             )
             if (resume and result.error_code == "restrictedToolsUnsupported"
                     and budget.replacements == 0 and not result.turn_id and tool_calls == 0):
-                review.record("isolated_resume_failed", attempt=attempt,
-                              **_session_metadata(result, model=model, effort=effort))
+                review.record("isolated_resume_failed", attempt=attempt, **_session_metadata(
+                    result, model=model, effort=effort, harness=harness))
                 budget.replacement()
                 review.start_replacement_context({"reason": "isolated_session_replacement",
                                                   "previous_session_id": result.thread_id})
@@ -193,9 +206,10 @@ async def run_codex_judge_session(
                     on_thread=on_thread, on_event=on_event, max_tool_calls=budget.remaining,
                     connection=connection,
                     timeout_s=budget.remaining_seconds,
-                    usage_role="judge",
+                    usage_role="judge", harness=harness,
                 )
-            budget.finish_attempt(start_used, _session_metadata(result, model=model, effort=effort))
+            budget.finish_attempt(start_used, _session_metadata(
+                result, model=model, effort=effort, harness=harness))
             if result.error_code == "toolCallLimitExceeded":
                 raise ReviewBudgetError(
                     "review tool-call budget exhausted; remaining evidence is review_incomplete")
@@ -206,7 +220,7 @@ async def run_codex_judge_session(
             item_id = review.snapshot["item_id"]
             parsed = parse_session_result(raw, [{"item_id": item_id}],
                                           source=review.fields["detector_source"],
-                                          reviews={item_id: review}, harness="codex")
+                                          reviews={item_id: review}, harness=harness)
             errors = [row["validation_error"] for row in parsed["verdicts"]
                       if row.get("validation_error")]
             completion = _completion_repair_plan(review, parsed)

@@ -13,7 +13,7 @@ survives the agent/session ending. Record the next review and supervision bounda
 
 For continuing analysis, establish host-owned supervision in
 [scheduled-supervision.md](scheduled-supervision.md) **before** launch. Persist the campaign goal,
-bind the exact current Codex/Claude session, start the inexpensive guard and consume/acknowledge
+bind the exact current host session, start the inexpensive guard and consume/acknowledge
 its first observation. Launch through its managed receipt; source preparation is covered before
 a native run ID exists. Use the current host's goal tools when exposed and verify the goal;
 otherwise keep the durable campaign goal and active foreground/Monitor review loop. Do not

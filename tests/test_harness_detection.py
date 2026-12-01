@@ -39,7 +39,7 @@ def installation(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOFA_HOME", str(home / ".autofa"))
     monkeypatch.setenv("AUTOFA_CONFIG", str(tmp_path / "config/autofa.toml"))
     for name in ("AUTOFA_CODEX_CLI", "CODEX_CLI", "AUTOFA_CLAUDE_CLI", "CLAUDE_CLI",
-                 "CLAUDE_CODE_EXECPATH", *claude_cli.API_KEY_ENV_NAMES):
+                 "AUTOFA_AGY_CLI", "CLAUDE_CODE_EXECPATH", *claude_cli.API_KEY_ENV_NAMES):
         # Track originally absent variables too, including values later loaded by dotenv.
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
@@ -149,6 +149,35 @@ def test_selection_requires_login_not_just_installation(
         assert not config.config_path().exists()
         _executable(installation / "claude")
         assert config.load_config().harness == "claude"
+
+
+def test_antigravity_cli_is_selected_only_after_codex_and_claude(installation, monkeypatch):
+    checked = []
+
+    def signed_in(binary):
+        checked.append(binary)
+
+    monkeypatch.setattr(settings, "_agy_authentication_status", signed_in)
+    _executable(installation / "agy")
+    _executable(installation / "codex", logged_in=False)
+    cfg = config.load_config()
+    saved = tomllib.loads(config.config_path().read_text())
+    assert cfg.harness == saved["harness"] == "agy" and checked == [str(installation / "agy")]
+    for field, value in defaults.default_value("harness_defaults")["agy"].items():
+        assert getattr(cfg, field) == saved[field] == value
+    config.config_path().unlink()
+    _executable(installation / "claude")
+    assert config.load_config().harness == "claude" and len(checked) == 1
+
+
+def test_signed_out_antigravity_cli_is_named_in_the_setup_error(installation, monkeypatch):
+    monkeypatch.setattr(settings, "_agy_authentication_status", lambda binary: "not signed in")
+    _executable(installation / "agy")
+    with pytest.raises(settings.HarnessNotFoundError) as raised:
+        config.load_config()
+    message = str(raised.value)
+    assert "Antigravity CLI: not signed in." in message and "AUTOFA_AGY_CLI" in message
+    assert "Codex: not installed" in message and not config.config_path().exists()
 
 
 @pytest.mark.parametrize("problem,reason", [

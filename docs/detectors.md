@@ -19,7 +19,7 @@ Three concepts describe AutoFA’s code and evaluation artifacts. See the
 
 1. **Discovery** — sample traces, hypothesize failure mechanisms, write detectors
 2. **Feedback** — each detector is scored immediately (keep / rewrite / drop)
-3. **Judgment** — an independent Claude Code or Codex session checks whether labels match the claimed mechanism (`behavior_purity`)
+3. **Judgment** — an independent harness session (Claude Code, Codex or Antigravity CLI) checks whether labels match the claimed mechanism (`behavior_purity`)
 4. **A durable catalog** — saved under `~/.autofa/library/…` so work survives across runs
 
 Detectors inspect model content and recorded execution evidence, including tool results

@@ -20,6 +20,7 @@ from autofa.config import Config
 from autofa.defaults import harness_default
 from autofa.harness.model_catalog import ModelCatalog, load_model_catalog_async
 from autofa.harness.settings import (
+    EFFORT_ONLY_HARNESSES,
     HARNESS_NAMES,
     behavior_judge_settings,
     harness_cli,
@@ -91,7 +92,7 @@ class _AgentForm:
         self.custom_model.buffer.on_text_changed += lambda _: self.change_model()
         prefix = "behavior_judge_" if judge else ""
         thinking = (harness_default(self.active_harness, prefix + "thinking", cfg)
-                    if self.active_harness == "codex" else
+                    if self.effort_only() else
                     getattr(cfg, prefix + "thinking"))
         self.thinking = _Choice([], thinking, self.change_thinking)
         self.effort = _Choice([], getattr(cfg, prefix + "effort"))
@@ -271,12 +272,12 @@ class _AgentForm:
         if not adaptive:
             modes.append(("disabled", "Off (if supported)"))
         levels = (model.effort_levels if model is not None else
-                  (() if self.active_harness == "codex" else EFFORT_LEVELS[1:]))
+                  (() if self.effort_only() else EFFORT_LEVELS[1:]))
         if model is not None and model.supports_effort is False:
             levels = ()
         efforts = [("default", "Model default")] + [
             (v, v.capitalize()) for v in levels
-            if v != "default" and (self.active_harness == "codex" or v in EFFORT_LEVELS)]
+            if v != "default" and (self.effort_only() or v in EFFORT_LEVELS)]
         return modes, efforts
 
     def sync_reasoning(self, *, adjust=False):
@@ -291,9 +292,12 @@ class _AgentForm:
                     options.append((choice.value, f"{choice.value.capitalize()} (saved)"))
             choice.options = options
 
+    def effort_only(self):
+        return self.active_harness in EFFORT_ONLY_HARNESSES
+
     def show_effort(self):
         model = self.selected_model()
-        return ((self.active_harness == "codex" or self.thinking.value in ("default", "adaptive"))
+        return ((self.effort_only() or self.thinking.value in ("default", "adaptive"))
                 and (model is None or model.supports_effort is not False))
 
     def show_budget(self):
@@ -302,7 +306,7 @@ class _AgentForm:
                 and (model is None or model.supports_adaptive_thinking is not True))
 
     def hint(self):
-        name = "Claude Code" if self.active_harness == "claude" else "Codex"
+        name = HARNESS_NAMES[self.active_harness]
         if self.loading:
             text = f"Loading {name} models…"
         elif self.catalog.error:
@@ -354,7 +358,7 @@ class _AgentForm:
             thinking = (harness_default(self.active_harness,
                                        "behavior_judge_thinking" if self.judge else "thinking",
                                        self.original)
-                        if self.active_harness == "codex" else self.thinking.value)
+                        if self.effort_only() else self.thinking.value)
             effort = self.effort.value
             # Preserve existing settings on an unchanged save; model changes use
             # supported controls and never carry max effort over to a smaller model.

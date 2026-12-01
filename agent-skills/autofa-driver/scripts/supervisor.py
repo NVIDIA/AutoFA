@@ -46,6 +46,9 @@ _DELIVERY_SPEC.loader.exec_module(delivery_support)
 MAX_BYTES = 2 * 1024 * 1024
 KINDS = {"steer", "update", "contribute", "operation", "verify", "complete"}
 RESERVED_PARAMETERS = {"run_id", "campaign", "fence_file", "arguments_file"}
+# Hosts whose current session can own monitoring, and those with a built-in bounded review worker.
+HOST_OWNED_KINDS = {"codex", "claude", "agy"}
+REVIEW_WORKER_KINDS = {"codex", "claude"}
 DECISION_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -222,18 +225,24 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:  # noqa: C901
     ):
         raise ValueError("Run IDs must be nonempty and unique")
     host = config.get("host", {})
-    if host.get("kind") not in {"codex", "claude", "command"}:
-        raise ValueError("host.kind must be codex, claude or command")
+    if host.get("kind") not in {*HOST_OWNED_KINDS, "command"}:
+        raise ValueError("host.kind must be codex, claude, agy or command")
     if mode == "host":
-        if (host["kind"] not in {"codex", "claude"}
+        if (host["kind"] not in HOST_OWNED_KINDS
                 or not isinstance(host.get("session_id"), str) or not host["session_id"].strip()):
-            raise ValueError("Host-owned supervision requires codex/claude and an exact session_id")
+            raise ValueError(
+                "Host-owned supervision requires codex/claude/agy and an exact session_id")
         grace = config.get("host_grace_seconds", 420)
         if (isinstance(grace, bool) or not isinstance(grace, (int, float))
                 or not 30 <= grace <= 1800):
             raise ValueError("host_grace_seconds must be between 30 and 1800")
     elif host["kind"] == "command":
         argv(host.get("argv"))
+    elif host["kind"] not in REVIEW_WORKER_KINDS:
+        # Its print mode has no tool allowlist or isolated MCP configuration to bound a review.
+        raise ValueError(
+            "Antigravity CLI (agy) supports host-owned supervision only; use a command "
+            "adapter for a detached review worker")
     elif not isinstance(host.get("executable", host["kind"]), str):
         raise ValueError("Host executable must be a string")
     if host["kind"] != "command":

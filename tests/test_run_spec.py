@@ -99,6 +99,11 @@ def test_shared_run_config_supports_taxonomy_workflows(tmp_path):
     assert (spec.runs[0].first_pass, spec.runs[0].second_pass) == ("llm", "agentic")
     assert spec.runs[0].judges[1].harness == "codex"
     assert spec.runs[0].report.publish == "taxonomy-e2e"
+    root["taxonomy"]["runs"][0]["judges"][1]["harness"] = "agy"
+    assert load_run_spec(write_taxonomy(tmp_path, root)).runs[0].judges[1].harness == "agy"
+    root["taxonomy"]["runs"][0]["judges"][1]["harness"] = "gemini"
+    with pytest.raises(ValueError, match="harness must be claude, codex or agy"):
+        load_run_spec(write_taxonomy(tmp_path, root))
 
     snapshot = taxonomy_cli._workflow_config_snapshot(spec, spec.runs[0])
     assert "run" not in snapshot["taxonomy"]
@@ -217,6 +222,21 @@ def test_apply_run_spec_overrides_harness(tmp_path, monkeypatch):
     assert config.analysis_focus == "both"
 
 
+def test_run_spec_accepts_antigravity_cli_and_rejects_unknown_harnesses(tmp_path, monkeypatch):
+    monkeypatch.setattr("autofa.session.guidance.snapshot_guidance", lambda config: None)
+    path = write_spec(tmp_path / "run.yaml", REMOTE_SPEC + """config:
+  harness: agy
+  model: gemini-4-neon
+  effort: high
+""")
+    config = apply_run_spec(Config(harness="claude", model="claude-opus-5-5", effort="medium"),
+                            load_run_spec(path))
+    assert (config.harness, config.model, config.effort) == ("agy", "gemini-4-neon", "high")
+    unknown = write_spec(tmp_path / "unknown.yaml", REMOTE_SPEC + "config:\n  harness: gemini\n")
+    with pytest.raises(ValueError, match="config.harness"):
+        load_run_spec(unknown)
+
+
 @pytest.mark.parametrize("optimization", [None, "recall"])
 def test_batch_preset_overrides_inherited_balanced_only_when_selected(
     tmp_path, monkeypatch, optimization,
@@ -333,6 +353,13 @@ def test_harness_catalog_errors_are_actionable(monkeypatch):
                         lambda binary, harness: "not signed in")
     with pytest.raises(RuntimeError, match="not signed in.*codex login"):
         _harness_catalog("codex", None)
+    monkeypatch.setattr("autofa.harness.agy_acp.find_agy_cli", lambda path: "/test/agy")
+    with pytest.raises(RuntimeError, match="Antigravity CLI.*not signed in.*Run `agy`"):
+        _harness_catalog("agy", None)
+    monkeypatch.setattr("autofa.harness.agy_acp.find_agy_cli",
+                        lambda path: (_ for _ in ()).throw(FileNotFoundError("missing")))
+    with pytest.raises(RuntimeError, match="Antigravity CLI.*AUTOFA_AGY_CLI"):
+        _harness_catalog("agy", None)
 
 
 def test_preflight_allows_custom_models_but_rejects_unavailable_effort():

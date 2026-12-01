@@ -105,10 +105,10 @@ behavior_strictness = "causal"
 # Thinking/effort accept the same controls as discovery above.
 # Separate from the discovery model and the improvement classifier judge_model below.
 behavior_judge_model = "gpt-6.1-sol"
-# auto follows the discovery harness; claude/codex selects an independent judge.
+# auto follows the discovery harness; claude/codex/agy selects an independent judge.
 behavior_judge_harness = "auto"
 behavior_judge_effort = "medium"
-behavior_judge_thinking = "default"  # Claude-only; Codex uses effort.
+behavior_judge_thinking = "default"  # Claude-only; Codex and agy use effort.
 behavior_judge_thinking_budget_tokens = 10000
 
 # `autofa preflight cheating` reviews flagged rollouts on the judge endpoint (judge_base_url, else
@@ -119,6 +119,7 @@ cheating_check_model = "openai/openai/gpt-6-luna"
 # claude_cli = "/home/you/.local/bin/claude"
 claude_cli = ""
 codex_cli = ""  # Empty = installed codex on PATH (or AUTOFA_CODEX_CLI).
+agy_cli = ""  # Empty = installed agy on PATH (or AUTOFA_AGY_CLI).
 
 # Ordered named fallback profiles; empty disables autonomous model escalation.
 # Each profile uses name + feature_model, with optional feature_api/base_url/
@@ -254,6 +255,17 @@ behavior_judge_thinking_budget_tokens = 10000
 [harness_defaults.codex]
 model = "gpt-6-astra"
 behavior_judge_model = "gpt-6.1-sol"
+thinking = "default"
+effort = "default"
+thinking_budget_tokens = 10000
+behavior_judge_thinking = "default"
+behavior_judge_effort = "medium"
+behavior_judge_thinking_budget_tokens = 10000
+
+# Antigravity CLI model selectors come from `agy models`, without the effort suffix.
+[harness_defaults.agy]
+model = "gemini-4-neon"
+behavior_judge_model = "gemini-4-neon"
 thinking = "default"
 effort = "default"
 thinking_budget_tokens = 10000

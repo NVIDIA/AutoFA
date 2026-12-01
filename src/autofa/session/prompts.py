@@ -593,15 +593,16 @@ def build_system_prompt(
         )
     ledger = (format_modes_prompt_block(run_dir) if run_dir is not None
               else empty_claude_ledger_section())
-    harness = ("Codex" if setting_value(objective_config, "harness") == "codex"
-               else "Claude Code")
+    selected_harness = setting_value(objective_config, "harness")
+    harness = {"codex": "Codex", "agy": "Antigravity CLI"}.get(selected_harness, "Claude Code")
     recipe_reference = (
-        f"{'.agents' if harness == 'Codex' else '.claude'}/skills/discover/"
+        f"{'.claude' if harness == 'Claude Code' else '.agents'}/skills/discover/"
         "implementation_recipes.md"
     )
-    tool_source = ("Discovery tools are registered directly with Codex; use their listed names."
-                   if harness == "Codex" else
-                   "Discovery tools are on the autofa MCP server (mcp__autofa__<tool>):")
+    tool_source = {
+        "Codex": "Discovery tools are registered directly with Codex; use their listed names.",
+        "Antigravity CLI": "Discovery tools are on the autofa MCP server (mcp_autofa_<tool>):",
+    }.get(harness, "Discovery tools are on the autofa MCP server (mcp__autofa__<tool>):")
     return f"""You are AutoFA — an automated failure-discovery agent.
 
 Your job is to discover useful, evidence-backed behavioral patterns in model evaluation
@@ -1454,7 +1455,7 @@ def write_session_workspace(
         exploration_templates = setting_value(objective_config, "exploration_templates")
     run_dir = Path(run_dir)
     harness = setting_value(objective_config, "harness")
-    skills_dst = run_dir / (".agents" if harness == "codex" else ".claude") / "skills"
+    skills_dst = run_dir / (".claude" if harness == "claude" else ".agents") / "skills"
     skills_dst.mkdir(parents=True, exist_ok=True)
 
     # The SDK already receives this text as system_prompt. Project settings also
@@ -1475,7 +1476,7 @@ def write_session_workspace(
         ),
         encoding="utf-8",
     )
-    (run_dir / ("AGENTS.md" if harness == "codex" else "CLAUDE.md")).write_text(
+    (run_dir / ("CLAUDE.md" if harness == "claude" else "AGENTS.md")).write_text(
         "# AutoFA run workspace\n\n"
         "The discovery protocol and complete selected analysis guidance are supplied "
         "in the system prompt. A reference copy is in autofa_protocol.md; do not load "

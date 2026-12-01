@@ -34,6 +34,8 @@ class CodexHarness:
     """Keep AutoFA tools in process while Codex owns its persistent conversation."""
 
     name = "codex"
+    label = "Codex"  # Shown in session and recovery messages; a subclass names its own CLI.
+    sign_in = "Codex login"
 
     def __init__(
         self, model: str | None = None, cli_path: str | None = None, *,
@@ -217,7 +219,7 @@ class CodexHarness:
                     compacted = True
                     try:
                         append_status(
-                            directory, "Codex context is full; compacting the conversation",
+                            directory, f"{self.label} context is full; compacting the conversation",
                             source="harness", context={"recovery": "native_compaction"},
                         )
                     except OSError:
@@ -244,9 +246,10 @@ class CodexHarness:
                         directory, prompt=prompt, session_id=session_id, harness=self.name,
                         reason=reason,
                     )
-                    append_status(directory, "Recovering saved work in a fresh Codex session",
-                                  source="harness", context={"recovery": "fresh_session",
-                                  "reason": reason, "previous_session_id": session_id})
+                    append_status(
+                        directory, f"Recovering saved work in a fresh {self.label} session",
+                        source="harness", context={"recovery": "fresh_session", "reason": reason,
+                                                   "previous_session_id": session_id})
                     session_id, replaced = None, True
                     save_turn(directory, prompt=prompt, session_id=None, state="running",
                               resumable=True, recovery_reason=reason)
@@ -273,7 +276,7 @@ class CodexHarness:
                 return result
             if not switched:
                 delay = 5 * (attempt + 1)
-                message = f"Temporary Codex failure; retry {attempt + 1}/2 in {delay}s"
+                message = f"Temporary {self.label} failure; retry {attempt + 1}/2 in {delay}s"
                 console.print(f"[yellow]{message}[/yellow]")
                 try:
                     append_status(directory, message, source="harness", context={
@@ -499,8 +502,8 @@ class CodexHarness:
         self._restore_discovery_model(Path(cwd), resume)
         prepare_step()
         console.print(Panel(
-            f"[bold {GREEN}]AutoFA[/] session  ·  harness=codex\n"
-            f"[dim]auth=Codex login  model={self._active_model}[/dim]\n"
+            f"[bold {GREEN}]AutoFA[/] session  ·  harness={self.name}\n"
+            f"[dim]auth={self.sign_in}  model={self._active_model}[/dim]\n"
             "[dim]Commands: /help /library /goal /dashboard /clean[/dim]\n"
             "[dim]/save saves + publishes the report; "
             "/exit or /quit also ends the session[/dim]\n"
@@ -520,14 +523,14 @@ class CodexHarness:
                     discovery_active = user_text.strip().split(maxsplit=1)[:1] == ["/discover"]
                 except EOFError:
                     show_action_notice(
-                        "Codex session ended because terminal input closed (EOF/Ctrl+D). "
-                        "Resume the saved run to continue.", console=console,
+                        f"{self.label} session ended because terminal input closed "
+                        "(EOF/Ctrl+D). Resume the saved run to continue.", console=console,
                     )
                     break
                 except KeyboardInterrupt:
                     show_action_notice(
-                        "Codex session interrupted by Ctrl+C. Resume the saved run to continue.",
-                        console=console,
+                        f"{self.label} session interrupted by Ctrl+C. "
+                        "Resume the saved run to continue.", console=console,
                     )
                     break
             if not user_text.strip():
@@ -550,7 +553,7 @@ class CodexHarness:
             if result.error:
                 discovery_active = False
                 show_action_error(RuntimeError(result.error), console=console, wait=False,
-                                  context="Codex discovery turn")
+                                  context=f"{self.label} discovery turn")
                 if exit_after_discovery:
                     raise RuntimeError(result.error)
             if result.stopped:

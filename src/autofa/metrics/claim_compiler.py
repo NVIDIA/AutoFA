@@ -421,14 +421,14 @@ async def _compiler_session(
 ) -> str:
     if thinking_budget_tokens is None:
         thinking_budget_tokens = default_value("behavior_judge_thinking_budget_tokens")
-    if harness == "codex":
+    if harness in {"codex", "agy"}:
         from autofa.metrics.codex_judge import run_codex_compiler
 
         return await run_codex_compiler(
             prompt=prompt, model=model, cli_path=cli_path, directory=directory,
             attempt=attempt,
             system_prompt=COMPILER_SYSTEM if system_prompt is None else system_prompt,
-            effort=effort,
+            effort=effort, harness=harness,
         )
     backend_arguments(harness)
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
@@ -488,9 +488,9 @@ def _run_compiler(**kwargs) -> str:
 
     async def run():
         session = _compiler_session(**kwargs)
-        # Codex bounds model work inside run_codex_turn. Its accounting RPCs run
+        # Codex and agy bound model work inside their own turn. Codex accounting RPCs run
         # afterwards and must not turn an already completed compile into a timeout.
-        if kwargs.get("harness") != "codex":
+        if kwargs.get("harness") not in {"codex", "agy"}:
             session = asyncio.wait_for(session, timeout=180)
         return await cancellable(session)
 

@@ -308,3 +308,23 @@ class CodexUsage(_NativeUsage):
             self.record(provider="codex", model=self.model, status=status,
                         measurement="usage",
                         note="Codex did not emit token usage for this attempt.")
+
+
+class AgyUsage(_NativeUsage):
+    """Per-prompt token counts from agy; it reports no dollars."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.context is not None:
+            self.context["dispatch_identity"] = {"kind": "harness", "provider": "agy",
+                                                 "model": self.model, "role": self.role}
+        self.session_id = ""
+
+    def turn(self, tokens: dict, *, status: str = "complete") -> None:
+        """Record one answered prompt. Missing counts stay unknown, not zero."""
+        self.record(
+            provider="agy", model=self.model, usage=tokens or None, status=status,
+            source_id=f"agy:{self.session_id}:{self.call_id}:{self.sequence + 1}",
+            measurement="usage", spanning=True,
+            note=None if tokens else "Antigravity CLI did not report token usage for this prompt.",
+        )

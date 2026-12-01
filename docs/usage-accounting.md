@@ -26,7 +26,8 @@ provider requests. It is not a request counter or a billing invoice.
 - **Estimated USD** includes harness estimates and estimates from explicitly configured API
   rates. Claude SDK dollar totals are estimates; a subscription estimate is not necessarily
   an additional charge. Codex monetary/credit availability depends on the installed server
-  and account; unsupported or absent fields stay unknown.
+  and account; unsupported or absent fields stay unknown. Antigravity CLI reports token
+  counts only, so its dollars stay unknown without a configured rate.
 - **Known cost subtotal** adds the known reported and estimated USD. If some observations have
   no cost data, this is a partial subtotal, not the full spend. Credits are shown separately;
   AutoFA does not convert credits, currencies or subscription allowances into invented dollars.
@@ -143,7 +144,7 @@ When no applicable configured rate or provider amount exists, the driver can res
 official pricing during setup. It must resolve the exact deployed model and endpoint; the
 ledger provider `openai_compatible` describes a protocol, not a billing supplier. Researched
 rate rows use `basis: "public"` or `basis: "proxy"`, an exact API `endpoint`, a source HTTP(S) URL
-and `retrieved_at`. Native `codex` and `claude` harness rows can omit the endpoint because their
+and `retrieved_at`. Native `codex`, `claude` and `agy` harness rows can omit the endpoint because their
 token streams do not identify an HTTP billing endpoint; retain the exact harness/model identity.
 Optional `billing_provider` and `pricing_model` retain the public SKU
 mapping. Proxy rates also require `assumptions`, such as a public list-price equivalent for

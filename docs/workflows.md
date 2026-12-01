@@ -35,6 +35,7 @@ config:
 
 This uses the configured Claude profile's model and reasoning defaults. Optional
 `model` and `effort` fields can select other values supported by your CLI.
+`harness: agy` selects a signed-in Antigravity CLI in the same way.
 
 Readiness checks validate the harness login, advertised model capabilities, and requested
 services before retrieving data. Custom deployment IDs remain allowed. Results are
@@ -189,7 +190,7 @@ is available so `autofa resume --run <id>` can recover after a process exit.
 Cancellation and permanent errors do not retry. Exhausted retries and incomplete
 turns remain visible as failures rather than successful analysis.
 
-If Claude Code or Codex reaches its context limit, AutoFA asks the harness to
+If the harness reaches its context limit, AutoFA asks it to
 compact and retries in the same conversation. Saved libraries, helpers, repair
 records, evaluation checkpoints, and saved discovery limits are retained. If compaction
 fails or the request still exceeds the limit, the error remains visible; reduce
@@ -471,7 +472,7 @@ See [docs/cheating-check.md](cheating-check.md).
 
 | Role | Backend |
 |------|---------|
-| Discovery agent (`/discover`, chat) | Selected Claude Code or Codex harness |
+| Discovery agent (`/discover`, chat) | Selected Claude Code, Codex or Antigravity CLI harness |
 | Behavior judge (`judge_function`) | Selected judge harness; follows discovery by default (fresh sessions) |
 | LLM detectors / `llm_classify` | Configured OpenAI-compatible endpoint (`feature_*`) |
 | Improvement classifier | Configured OpenAI-compatible endpoint (`judge_*`) |
