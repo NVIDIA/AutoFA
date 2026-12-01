@@ -282,8 +282,9 @@ def context_recovery_prompt(
             handoff["transcript_read_error"] = str(exc)
     elif session_id:
         handoff["harness"] = harness
+        retained_by = "Antigravity CLI" if harness == "agy" else "Codex"
         handoff["transcript_note"] = (
-            "The prior conversation is retained by Codex. Use the saved request, tool "
+            f"The prior conversation is retained by {retained_by}. Use the saved request, tool "
             "operation records and current failure-mode ledger to recover working state."
         )
     # Full requests and conversation are retained, even if their previews exceed

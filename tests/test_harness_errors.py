@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
-from autofa.harness import claude, codex
+from autofa.harness import agy, claude, codex
 from autofa.harness.base import BatchSessionCancelled
 from autofa.harness.errors import is_model_access_error, model_access_message
 from autofa.ui.errors import show_action_error
@@ -32,15 +32,16 @@ def test_model_access_errors_are_distinguished_from_other_failures(message, expe
     assert is_model_access_error(message) is expected
 
 
-@pytest.fixture(params=["claude", "codex"])
+@pytest.fixture(params=["claude", "codex", "agy"])
 def session(request, tmp_path, monkeypatch):
-    """A Claude or Codex harness whose turns and prompts each test replaces."""
+    """A Claude, Codex or Antigravity CLI harness whose turns and prompts each test replaces."""
     import prompt_toolkit
 
-    module, harness_type = (
-        (claude, claude.ClaudeHarness)
-        if request.param == "claude" else (codex, codex.CodexHarness)
-    )
+    # The Antigravity CLI harness runs the Codex harness's interactive session.
+    module, harness_type = {
+        "claude": (claude, claude.ClaudeHarness), "codex": (codex, codex.CodexHarness),
+        "agy": (codex, agy.AgyHarness),
+    }[request.param]
     harness = harness_type.__new__(harness_type)
     harness.model, harness.cli_path, harness.effort = "selected-model", None, None
     output = StringIO()

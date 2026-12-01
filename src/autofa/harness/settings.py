@@ -10,7 +10,12 @@ from typing import Any
 
 from autofa.defaults import default_value, harness_default
 
-HARNESS_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+HARNESS_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity CLI"}
+# These harnesses set reasoning with an effort level alone; thinking modes are Claude's.
+EFFORT_ONLY_HARNESSES = {"codex", "agy"}
+# Antigravity CLI serves Claude models under Claude Code's own IDs. There such an ID is a
+# real selection, not a default left behind by a harness switch.
+_ALSO_SERVES = {"agy": {"claude"}}
 
 
 class HarnessNotFoundError(FileNotFoundError):
@@ -19,6 +24,8 @@ class HarnessNotFoundError(FileNotFoundError):
 
 def _authentication_status(binary: str, harness: str) -> str | None:
     """Return a setup problem, or None when the CLI reports authenticated credentials."""
+    if harness == "agy":
+        return _agy_authentication_status(binary)
     command = [binary, "login", "status"] if harness == "codex" else [binary, "auth", "status"]
     try:
         result = subprocess.run(
@@ -38,10 +45,42 @@ def _authentication_status(binary: str, harness: str) -> str | None:
     return "could not verify authentication; update the CLI and check its login status"
 
 
+def _agy_authentication_status(binary: str) -> str | None:
+    """agy has no status command: opening a session, without a prompt, needs a sign-in."""
+    import asyncio
+
+    from autofa.harness.agy_acp import AgyAcpError, describe_agy_session
+
+    def probe() -> None:
+        asyncio.run(describe_agy_session(binary, timeout_s=20.0))
+
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            probe()
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(probe).result()
+    except TimeoutError:
+        return "authentication check timed out"
+    except AgyAcpError as exc:
+        # Never display the CLI's own message: it may include account details.
+        if exc.code == "-32000" or "auth" in str(exc).lower():
+            return "not signed in"
+        return "could not verify authentication; update the CLI and check its sign-in"
+    except OSError:
+        return "could not run authentication check"
+    return None
+
+
 def detect_default_harness(
-    *, codex_cli: str | None = None, claude_cli: str | None = None,
+    *, codex_cli: str | None = None, claude_cli: str | None = None, agy_cli: str | None = None,
 ) -> str:
-    """Prefer authenticated Codex, then Claude Code, using login checks without inference."""
+    """Prefer authenticated Codex, then Claude Code, then Antigravity CLI, without inference."""
+    from autofa.harness.agy_acp import find_agy_cli
     from autofa.harness.claude_cli import find_claude_cli
     from autofa.harness.model_catalog import _find_codex_cli
 
@@ -61,17 +100,30 @@ def detect_default_harness(
         claude_problem = _authentication_status(claude_binary, "claude")
         if claude_problem is None:
             return "claude"
+    try:
+        agy_binary = find_agy_cli(agy_cli)
+    except FileNotFoundError:
+        agy_problem = "not installed or executable not found"
+    else:
+        agy_problem = _authentication_status(agy_binary, "agy")
+        if agy_problem is None:
+            return "agy"
     raise HarnessNotFoundError(
-        "No authenticated harness found. AutoFA requires Codex CLI or Claude Code.\n"
+        "No authenticated harness found. AutoFA requires Codex CLI, Claude Code or "
+        "Antigravity CLI.\n"
         f"  Codex: {codex_problem}.\n"
         f"  Claude Code: {claude_problem}.\n"
+        f"  Antigravity CLI: {agy_problem}.\n"
         "Install a harness if needed, then sign in:\n"
         "  Codex CLI: https://developers.openai.com/codex/cli/\n"
         "    Then run: codex login\n"
         "  Claude Code: https://code.claude.com/docs/en/quickstart\n"
         "    Then run: claude auth login\n"
-        "Make sure codex or claude is executable on PATH, or set\n"
-        "AUTOFA_CODEX_CLI=/path/to/codex or AUTOFA_CLAUDE_CLI=/path/to/claude.\n"
+        "  Antigravity CLI: https://antigravity.google/docs/getting-started/\n"
+        "    Then run: agy and sign in\n"
+        "Make sure codex, claude or agy is executable on PATH, or set\n"
+        "AUTOFA_CODEX_CLI=/path/to/codex, AUTOFA_CLAUDE_CLI=/path/to/claude or\n"
+        "AUTOFA_AGY_CLI=/path/to/agy.\n"
         "For the bundled Claude SDK, set ANTHROPIC_API_KEY in .env or the environment.\n"
         "Verify with codex login status or claude auth status, then restart autofa.\n"
         "No new configuration was saved."
@@ -89,10 +141,8 @@ def harness_model(harness: str, model: str, *, judge: bool = False, cfg: Any = N
     if harness not in HARNESS_NAMES:
         return model
     field = "behavior_judge_model" if judge else "model"
-    for other in HARNESS_NAMES:
-        if other != harness and model in {
-            harness_default(other, field), harness_default(other, field, cfg),
-        }:
+    for other in HARNESS_NAMES.keys() - {harness} - _ALSO_SERVES.get(harness, set()):
+        if model in {harness_default(other, field), harness_default(other, field, cfg)}:
             return harness_default(harness, field, cfg)
     return model
 
@@ -115,14 +165,14 @@ def behavior_judge_settings(cfg: Any) -> dict[str, Any]:
         "cli_path": harness_cli(cfg, harness),
         "effort": configured("effort"),
         "thinking": (harness_default(harness, "behavior_judge_thinking", cfg)
-                     if harness == "codex" else configured("thinking")),
+                     if harness in EFFORT_ONLY_HARNESSES else configured("thinking")),
         "thinking_budget_tokens": configured("thinking_budget_tokens"),
     }
 
 
 def validate_codex_effort(effort: str) -> None:
-    # Codex advertises extensible strings, including levels beyond Claude's
-    # SDK enum. The model picker supplies its actual supported choices.
+    # Codex and Antigravity CLI advertise extensible strings, including levels beyond
+    # Claude's SDK enum. The model picker supplies their actual supported choices.
     if not isinstance(effort, str) or not effort.strip() or len(effort) > 64:
         raise ValueError("effort must be default or a nonblank Codex reasoning effort")
 
@@ -131,13 +181,13 @@ def validate_harness_settings(cfg: Any) -> None:
     from autofa.harness.thinking import reasoning_options
 
     if not isinstance(cfg.harness, str) or cfg.harness not in HARNESS_NAMES:
-        raise ValueError("harness must be claude or codex")
+        raise ValueError("harness must be claude, codex or agy")
     if (not isinstance(cfg.behavior_judge_harness, str)
             or cfg.behavior_judge_harness not in {"auto", *HARNESS_NAMES}):
-        raise ValueError("behavior_judge_harness must be auto, claude or codex")
+        raise ValueError("behavior_judge_harness must be auto, claude, codex or agy")
     for prefix, harness in (("", cfg.harness), ("behavior_judge_", judge_harness(cfg))):
         try:
-            if harness == "codex":
+            if harness in EFFORT_ONLY_HARNESSES:
                 validate_codex_effort(getattr(cfg, prefix + "effort"))
             else:
                 reasoning_options(

@@ -174,9 +174,9 @@ def parse_taxonomy_workflow(root: dict[str, Any], base: Path) -> TaxonomyWorkflo
             )
             harness = judge.get("harness")
             if harness is not None and (
-                not isinstance(harness, str) or harness not in {"claude", "codex"}
+                not isinstance(harness, str) or harness not in {"claude", "codex", "agy"}
             ):
-                raise ValueError(f"{prefix}.harness must be claude or codex")
+                raise ValueError(f"{prefix}.harness must be claude, codex or agy")
             if harness is not None and "agentic" not in {first_pass, second_pass}:
                 raise ValueError(f"{prefix}.harness applies to agentic passes only")
             params = judge.get("params", [])

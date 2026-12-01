@@ -81,9 +81,9 @@ files and carrying over only agreed overrides and credential references.
 
 ## Register the driver with the current host
 
-Identify the **host agent** for this conversation. It need not be the Codex/Claude harness
-chosen to execute AutoFA analyses: a host such as Antigravity CLI operates AutoFA, while
-analyses still run through Codex or Claude Code. Install the driver for that host only, using
+Identify the **host agent** for this conversation. It need not be the harness chosen to
+execute AutoFA analyses: a host operates AutoFA, while analyses run through the configured
+Codex, Claude Code or Antigravity CLI harness. Install the driver for that host only, using
 its advertised skill roots and configured overrides. Inspect an existing `autofa-driver`
 registration first.
 
@@ -134,9 +134,10 @@ and detector LLM endpoint choices. Reuse configured/authenticated harnesses; sta
 `codex login status` and `claude auth status` do not establish model access or quota. If the
 selected CLI is missing, install it through its official supported method. See
 [configuration](configuration.md#credentials-and-harness-selection) for executable overrides
-and the Claude SDK's bundled CLI option. The harness is always Codex or Claude Code: when the
-host is another agent, such as Antigravity CLI, one of them must still be installed and
-signed in, and the host's own sign-in does not provide it.
+and the Claude SDK's bundled CLI option. The harness is a separate choice from the host: a
+host's sign-in serves AutoFA only when that same CLI is also the selected harness.
+Antigravity CLI has no status command, so AutoFA verifies its sign-in by opening a session
+without sending a prompt.
 
 Sign-in and API credentials can require user participation. Give the specific login action
 or credential configuration location, then continue independent setup while waiting. Never

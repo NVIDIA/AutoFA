@@ -16,6 +16,8 @@ def backend_name(harness: str) -> str:
         return "claude_agent_sdk"
     if harness == "codex":
         return "codex_app_server"
+    if harness == "agy":
+        return "agy_acp"
     raise ValueError(f"Unsupported judge harness: {harness}")
 
 
@@ -38,7 +40,7 @@ def judge_reasoning_metadata(
         )
     else:
         if effort is not None and (not isinstance(effort, str) or not effort.strip()):
-            raise ValueError("Codex judge effort must be a nonempty string")
+            raise ValueError("Judge effort must be a nonempty string")
         settings = {"judge_effort": None if effort in (None, "default") else effort,
                     "judge_thinking": None}
     return {"judge_harness": harness, **settings}
@@ -50,7 +52,7 @@ def judge_reasoning_arguments(
 ) -> dict[str, Any]:
     if thinking_budget_tokens is None:
         thinking_budget_tokens = default_value("behavior_judge_thinking_budget_tokens")
-    if harness == "codex":
+    if harness in {"codex", "agy"}:
         metadata = judge_reasoning_metadata(harness=harness, effort=effort)
         return {"effort": metadata["judge_effort"]} if effort is not None else {}
     backend_name(harness)

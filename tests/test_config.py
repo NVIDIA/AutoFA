@@ -472,7 +472,7 @@ def test_public_installation_has_no_implicit_remote_services(
 @pytest.mark.parametrize("contents,error", [
     (None, "Cannot read deployment defaults"),
     ('library_root = "private-path"', "Unsupported deployment settings"),
-    ('harness = "unknown"', "must be codex or claude"),
+    ('harness = "unknown"', "must be codex, claude or agy"),
 ])
 def test_invalid_explicit_site_file_fails_before_creating_config(
     project, monkeypatch, contents, error,

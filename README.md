@@ -11,7 +11,7 @@
 
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-76B900?logo=nvidia&logoColor=white)](https://www.nvidia.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%7C%20CC--BY--4.0-blue)](https://github.com/NVIDIA/AutoFA/blob/main/LICENSE)
-[![Agents](https://img.shields.io/badge/runs%20with-Claude%20Code%20%7C%20Codex-76B900)](#quick-start)
+[![Agents](https://img.shields.io/badge/runs%20with-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20CLI-76B900)](#quick-start)
 
 [Quick start](#quick-start) · [Workflows](#workflows) · [Documentation](#documentation) · [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) · [Contributing](https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md)
 
@@ -31,7 +31,7 @@ discovery and top-down taxonomy classification run in parallel on the same data.
 It lets you:
 
 - **Screen first:** run preflight checks that flag rollouts where the agent gamed the evaluation.
-- **Discover (bottom-up):** let Claude Code or Codex mine the traces for recurring failure
+- **Discover (bottom-up):** let Claude Code, Codex or Antigravity CLI mine the traces for recurring failure
   mechanisms, write reusable Python detectors, and measure their coverage and supporting evidence.
 - **Classify (top-down):** label every failed rollout with one mode from a fixed taxonomy using
   an LLM or agentic judge, separating model faults from harness faults.
@@ -67,8 +67,9 @@ ready-made analyses without running AutoFA, or run AutoFA yourself on the includ
 rollout archives.
 
 You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in
-[Claude Code](https://code.claude.com/docs/en/quickstart) or
-[Codex CLI](https://developers.openai.com/codex/cli/). Clone the repository:
+[Claude Code](https://code.claude.com/docs/en/quickstart),
+[Codex CLI](https://developers.openai.com/codex/cli/) or
+[Antigravity CLI](https://antigravity.google/docs/getting-started/) (`agy`). Clone the repository:
 
 ```bash
 git clone https://github.com/NVIDIA/AutoFA.git
@@ -79,9 +80,7 @@ Then choose **one** of the following ways to use it.
 
 ### Option A: ask your coding agent (recommended)
 
-Open the checkout in Claude Code or Codex and describe what you want. Another agent that
-reads `AGENTS.md`, such as [Antigravity CLI](https://antigravity.google/docs/skills) (`agy`),
-can also be the host; AutoFA still runs its analyses through Claude Code or Codex:
+Open the checkout in Claude Code, Codex or Antigravity CLI and describe what you want:
 
 ```text
 Read AGENTS.md, set up AutoFA, and analyze these runs: <links or paths>.

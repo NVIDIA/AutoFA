@@ -7,9 +7,9 @@
 ## Credentials and harness selection
 
 Use the [quick start](../README.md#quick-start) to install and launch. Sign in with the CLI selected
-in **Settings > LLM endpoints > AutoFA harness**: `codex login` or
-`claude auth login`. Make its executable available on `PATH`, or set
-`AUTOFA_CODEX_CLI` / `AUTOFA_CLAUDE_CLI` to its path. Claude also supports
+in **Settings > LLM endpoints > AutoFA harness**: `codex login`,
+`claude auth login`, or `agy` for Antigravity CLI. Make its executable available on `PATH`,
+or set `AUTOFA_CODEX_CLI` / `AUTOFA_CLAUDE_CLI` / `AUTOFA_AGY_CLI` to its path. Claude also supports
 `ANTHROPIC_API_KEY` with the binary bundled in `claude-agent-sdk`, or a sandbox's
 `CLAUDE_CODE_EXECPATH`. The behavior judge uses its selected harness's credentials;
 LLM detectors use the separately configured [LLM endpoint](llm-endpoints.md#llm-endpoints).
@@ -38,9 +38,11 @@ endpoint with `require_llm_detectors: true` under `execution`; it cannot turn of
 requirement set in `autofa.toml`.
 
 Saved settings take priority. On first launch, AutoFA checks `codex login status` and `claude auth status`, prefers authenticated
-Codex, and falls back to authenticated Claude Code. If neither is available, that
-automatic setup exits with sign-in instructions without saving a config. Checks
-have a five-second timeout per CLI and do not verify model access or quotas.
+Codex, and falls back to authenticated Claude Code, then to a signed-in Antigravity CLI.
+If none is available, that automatic setup exits with sign-in instructions without saving a
+config. Checks have a five-second timeout per CLI and do not verify model access or quotas.
+Antigravity CLI has no status command: its check opens a session without sending a prompt,
+within 20 seconds, and runs only when neither Codex nor Claude Code is ready.
 `autofa --help` is available without a configured harness.
 
 ## Configuration (`autofa.toml`)
@@ -125,7 +127,7 @@ dataset selection, and a blank library URL disables remote publication.
 
 Python uses these defaults to create `autofa.toml` and fill missing settings.
 Edit your local `autofa.toml` to customize your setup. The
-`[harness_defaults.claude]` and `[harness_defaults.codex]` tables set the initial
+`[harness_defaults.claude]`, `[harness_defaults.codex]` and `[harness_defaults.agy]` tables set the initial
 model and reasoning controls during first-launch detection and when switching
 harnesses. Saved configurations retain their choices.
 `campaign_policy` separates a discovery time/spend horizon from checkpoint rounds and is
@@ -155,7 +157,7 @@ effort = "default"
 thinking_budget_tokens = 10000  # Used for budgeted thinking only.
 behavior_judge_harness = "auto"
 behavior_judge_model = "gpt-6.1-sol"
-behavior_judge_thinking = "default"  # Claude-only; Codex uses effort.
+behavior_judge_thinking = "default"  # Claude-only; Codex and agy use effort.
 behavior_judge_effort = "medium"
 behavior_judge_thinking_budget_tokens = 10000
 judge_workers = 4  # Independent behavior-judge examples per batch; integer 1-8.

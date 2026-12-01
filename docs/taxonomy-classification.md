@@ -103,7 +103,7 @@ come from the environment or AutoFA's `.env` file.
 
 AutoFA checks the judge with one small call before downloading anything.
 
-Agentic passes use the **Judge endpoint** harness (Claude Code or Codex)
+Agentic passes use the **Judge endpoint** harness (Claude Code, Codex or Antigravity CLI)
 instead of the HTTP judge.
 
 ## Pass setups
@@ -138,9 +138,9 @@ justifies the extra cost. These are recommendations, not restrictions.
   first-pass answer, checks the cited events, and searches wider only when
   those events neither confirm nor contradict the answer.
   `--agentic-max-turns N` limits investigation-tool calls that can reveal new
-  evidence or taxonomy information for both harnesses (128 by default).
+  evidence or taxonomy information for every harness (128 by default).
   Citation, review-status, and submission calls do not count.
-  `--agentic-max-turns none` removes the limit. Both harnesses also have a
+  `--agentic-max-turns none` removes the limit. Every harness also has a
   10-minute session timeout.
   As a starting point, use 128 for short-to-medium traces with limited tool
   history and few artifacts, such as many GDPVal and SWE-Bench tasks. Use 256

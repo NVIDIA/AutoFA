@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Restricted Claude/Codex taxonomy classification sessions."""
+"""Restricted Claude, Codex or Antigravity CLI taxonomy classification sessions."""
 
 from __future__ import annotations
 
@@ -2280,6 +2280,13 @@ def _preflight_harness(harness: str, cli_path: str | None) -> str | None:
         if problem := _authentication_status(resolved, "codex"):
             raise HarnessNotFoundError(f"Codex is unavailable: {problem}")
         return resolved
+    if harness == "agy":
+        from autofa.harness.agy_acp import find_agy_cli
+
+        resolved = find_agy_cli(cli_path)
+        if problem := _authentication_status(resolved, "agy"):
+            raise HarnessNotFoundError(f"Antigravity CLI is unavailable: {problem}")
+        return resolved
     raise HarnessNotFoundError(f"unsupported Judge endpoint harness: {harness!r}")
 
 
@@ -2306,7 +2313,7 @@ async def _run_restricted_session_async(
     directory = autofa_home() / "cache" / "taxonomy-agentic"
     directory.mkdir(parents=True, exist_ok=True)
     review.max_tool_calls = max_turns
-    if harness == "codex":
+    if harness in {"codex", "agy"}:
         from autofa.harness.codex_app_server import CodexAppServerError
 
         cumulative_usage: Counter[str] = Counter()
@@ -2321,6 +2328,7 @@ async def _run_restricted_session_async(
                     effort=effort,
                     directory=directory,
                     mode=mode,
+                    harness=harness,
                 )
                 session["transport_attempts"] = attempt + 1
                 session["transport_restarts"] = attempt
@@ -2377,8 +2385,12 @@ async def _run_codex(
     effort: str | None,
     directory: Path,
     mode: str = "review",
+    harness: str = "codex",
 ) -> dict[str, Any]:
-    from autofa.harness.codex_app_server import run_codex_turn
+    if harness == "agy":
+        from autofa.harness.agy_acp import run_agy_turn as run_turn
+    else:
+        from autofa.harness.codex_app_server import run_codex_turn as run_turn
     from autofa.metrics.claude_judge import _evidence_tool_result
     from autofa.metrics.codex_judge import _codex_tool_result
 
@@ -2407,7 +2419,7 @@ async def _run_codex(
             )
         return _codex_tool_result(result)
 
-    result = await run_codex_turn(
+    result = await run_turn(
         prompt=prompt,
         system_prompt=system_prompt,
         model=model,

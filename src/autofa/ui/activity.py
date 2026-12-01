@@ -322,8 +322,8 @@ class AgentActivity:
         self.n_tools = 0
         self.n_messages = 0
         self.hint = "Ctrl+C stops this turn — then you can ask something else"
-        self.runtime_hint = None
-        self.runtime_elapsed = None
+        self.runtime_hint: Any = None
+        self.runtime_elapsed: Any = None
         self.status_line = ""
         self.status_recent: deque[str] = deque(maxlen=_RECENT_N)
         self._idle_idx = 0

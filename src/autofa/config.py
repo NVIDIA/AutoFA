@@ -250,6 +250,7 @@ class Config:
     # Path to local Claude Code binary (empty = auto-detect `claude` on PATH)
     claude_cli: str = default_field("claude_cli")
     codex_cli: str = default_field("codex_cli")
+    agy_cli: str = default_field("agy_cli")
     # Legacy shared endpoint defaults, retained for existing configurations.
     hub_base_url: str = default_field("hub_base_url")
     hub_api_key_env: str = default_field("hub_api_key_env")
@@ -469,7 +470,7 @@ def _config_template() -> tuple[tomlkit.TOMLDocument, set[str]]:
         from autofa.harness.settings import HARNESS_NAMES
 
         if not isinstance(overrides["harness"], str) or overrides["harness"] not in HARNESS_NAMES:
-            raise ValueError(f"Deployment harness in {path} must be codex or claude")
+            raise ValueError(f"Deployment harness in {path} must be codex, claude or agy")
     for key, value in overrides.items():
         document[key] = value
     return document, set(overrides)
@@ -524,6 +525,7 @@ def ensure_default_config(*, require_harness: bool = True, path: Path | None = N
                 harness = detect_default_harness(
                     codex_cli=document["codex_cli"] or None,
                     claude_cli=document["claude_cli"] or None,
+                    agy_cli=document["agy_cli"] or None,
                 )
             document["harness"] = harness
             for key in ("model", "thinking", "effort", "thinking_budget_tokens"):

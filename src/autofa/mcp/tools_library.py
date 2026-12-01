@@ -588,7 +588,7 @@ def submit_function(  # noqa: C901
                 refreshed = bool(
                     judged.get("ok")
                     and current_scores.get("judge_backend") in {
-                        "claude_agent_sdk", "claude_print", "codex_app_server",
+                        "claude_agent_sdk", "claude_print", "codex_app_server", "agy_acp",
                     }
                     and semantic_reviews > 0
                     and judge_feedback["status"] not in {"stale", "error", "unjudged"}

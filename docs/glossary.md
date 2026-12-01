@@ -86,7 +86,7 @@ See [metrics and feedback](metrics.md) for every score.
 |---|---|---|
 | **Host agent** | Your coding agent, such as Claude Code, Codex or Antigravity CLI, when it operates AutoFA for you. It need not be the AutoFA harness. | outer agent |
 | **Driver** | The `autofa-driver` skill that the host agent uses to set up, launch, monitor and explain workflows. | supervisor (for the skill) |
-| **AutoFA harness** | The Claude Code or Codex CLI that AutoFA runs as its **discovery agent**. Set it in **Settings > LLM endpoints > AutoFA harness**. | |
+| **AutoFA harness** | The Claude Code, Codex or Antigravity CLI that AutoFA runs as its **discovery agent**. Set it in **Settings > LLM endpoints > AutoFA harness**. | |
 | **Agent harness** | The harness that produced the evaluation runs under analysis, such as Codex, OpenCode or LangChain. Say *evaluated harness* when it could be confused with the AutoFA harness. | |
 | **Behavior judge** | The harness session that checks whether a detector's matches support its claimed mechanism. It uses the **Judge endpoint** settings. | behavior-purity judge |
 | **Taxonomy judge** | The judge in each taxonomy pass: the HTTP model in `judge_model` for LLM passes, or the Judge endpoint harness for agentic passes. | |

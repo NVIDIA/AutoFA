@@ -7,12 +7,13 @@ Choose the role you want to configure:
 
 | Submenu | Purpose | Default |
 |---|---|---|
-| **AutoFA harness** | Runs discovery and writes detectors; choose the harness, model, and thinking settings. | Authenticated CLI: Codex · GPT-6 Astra or Claude Code · Claude Opus 5.5 |
+| **AutoFA harness** | Runs discovery and writes detectors; choose the harness, model, and thinking settings. | Authenticated CLI: Codex · GPT-6 Astra, Claude Code · Claude Opus 5.5 or Antigravity CLI · Gemini 4 Neon |
 | **Judge endpoint** | Checks detector behavior and runs agentic taxonomy passes. Choose its harness, model, and thinking settings. | Same as AutoFA · GPT-6.1 Sol or Claude Sonnet 5.5 · Medium |
 | **Detector LLM endpoint** | Runs the LLM calls inside detectors; choose the provider, URL, model, and key variable. | NVIDIA · GPT-6 Luna |
 
 Model choices come from the selected installed harness: Claude Code reports its
-model picker and capabilities; Codex reports its models and reasoning effort levels.
+model picker and capabilities; Codex and Antigravity CLI report their models and each
+model's reasoning effort levels.
 Switching harnesses switches the list and preserves your selections while browsing.
 This reads metadata without running an inference request. **Custom model ID** lets
 you enter a deployment ID, including when model discovery is unavailable. Existing
@@ -21,14 +22,14 @@ pinned IDs are preserved when the harness also exposes an alias for that model.
 **Thinking** offers **Model default** or **On**. Adaptive Claude models expose their
 supported **Effort** levels; models with fixed-budget thinking expose a **Token budget** when thinking
 is on and an **Off (if supported)** choice. Adaptive models can require thinking,
-so their controls do not promise an off switch or a fixed token budget. Codex has
-its own model-specific effort choices. These controls affect actual discovery and
+so their controls do not promise an off switch or a fixed token budget. Codex and
+Antigravity CLI have their own model-specific effort choices. These controls affect actual discovery and
 all behavior-judge stages, including claim compilation and confirmation.
 
 The judge's **Harness** defaults to **Same as AutoFA**, with a separate model and
 effort selection. Choosing Codex for discovery also switches an automatic judge
-to a Codex model. You can explicitly select Claude Code or Codex in **Judge endpoint**
-to use a different judge. Each uses its CLI's authentication and model catalog;
+to a Codex model. You can explicitly select Claude Code, Codex or Antigravity CLI in
+**Judge endpoint** to use a different judge. Each uses its CLI's authentication and model catalog;
 there is no separate HTTP URL for harness calls. Model access depends on your
 account and harness / gateway configuration.
 
@@ -65,7 +66,36 @@ policy applies to discovery only: judge and detector inference models stay confi
 Catalog inclusion does not guarantee account access or current capacity; if recovery
 fails, saved work remains available with `autofa resume --run RUN_ID`.
 
-Both harnesses use native conversation compaction. Use **`/compact`** between
+Antigravity CLI (`agy`) support is validated with CLI **1.5.20** on macOS. AutoFA runs
+`agy acp`, its [Agent Client Protocol](https://agentclientprotocol.com/) server, and
+supports interactive and batch discovery, local slash commands, AutoFA tool calls,
+interruption, persisted conversation resume, the behavior judge and agentic taxonomy
+passes. Set `agy_cli` in TOML (or `AUTOFA_AGY_CLI`) for a custom executable; otherwise it
+uses `agy` on PATH. Its model IDs are the selectors that `agy models` lists without the
+effort suffix, such as `gemini-4-neon`; the models your account can use, including
+third-party models, appear in the model menu.
+
+AutoFA keeps these sessions apart from your own Antigravity CLI setup:
+
+- Each session uses the state directory `$AUTOFA_HOME/agy` and the terminal sandbox. Your
+  MCP servers, hooks, skills and permission allowlists under `~/.gemini` do not
+  apply, and AutoFA's conversations do not appear in your conversation list. The sign-in
+  is shared through the system credential store.
+- Antigravity CLI then asks AutoFA before each tool call. Discovery may use AutoFA's
+  tools and read, search or edit files inside the run directory. The behavior judge and
+  taxonomy passes run in an empty directory with their evidence tools only. Shell
+  commands, web access, subagents and files elsewhere are refused in both.
+- AutoFA's tools run in the AutoFA process. Antigravity CLI reaches them through a relay
+  that it starts as a local MCP server, over a private Unix socket.
+
+Antigravity CLI reports token counts and no dollar amounts, so its cost stays unknown
+unless you [configure rates](usage-accounting.md). It reports an exhausted quota as a
+reply that used no tokens; AutoFA records that as a usage-limit failure and does not
+retry it. It has no model fallback on a capacity error. AutoFA does not detect
+Antigravity CLI's own automatic compaction, so a judge review cannot tell that earlier
+evidence reads were compacted away.
+
+All three harnesses use native conversation compaction. Use **`/compact`** between
 interactive turns to make room before exploring more long traces; it preserves the
 same conversation and saved detector work. If a discovery turn reaches its context
 limit, AutoFA first asks that harness to compact and retries within the same session.
@@ -84,10 +114,22 @@ behavior_judge_model = "gpt-6.1-sol"
 behavior_judge_effort = "medium"
 ```
 
+To select Antigravity CLI:
+
+```toml
+harness = "agy"
+model = "gemini-4-neon"
+effort = "high"  # Or a level advertised by this model; default delegates to agy.
+behavior_judge_harness = "auto"
+behavior_judge_model = "gemini-4-neon"
+behavior_judge_effort = "medium"
+```
+
 The model menu stays current with the installed harness; these IDs are configuration
 examples. When switching harnesses in TOML, untouched shipped defaults resolve to
-GPT-6 Astra for Codex discovery and GPT-6.1 Sol for its judge, or Opus/Sonnet for
-Claude Code. Explicit custom deployment IDs are preserved. Existing configurations
+GPT-6 Astra for Codex discovery and GPT-6.1 Sol for its judge, Opus/Sonnet for
+Claude Code, or Gemini 4 Neon for Antigravity CLI. Antigravity CLI also serves Claude
+models under Claude Code's IDs, so a Claude model ID is kept when you switch to it. Explicit custom deployment IDs are preserved. Existing configurations
 keep their saved harness and model choices.
 
 Under **Detector LLM endpoint**, choose:
@@ -205,7 +247,7 @@ judge_model = "your-provider/classifier-model-id"
 
 `feature_*` configures LLM detectors and `llm_classify`. `judge_*` configures the
 **improvement classifier**. Discovery and the behavior judge use their
-selected Claude Code or Codex harness and its authentication.
+selected Claude Code, Codex or Antigravity CLI harness and its authentication.
 
 The improvement classifier inherits the detector endpoint and key unless you set
 `judge_base_url` and `judge_api_key_env`; its `judge_model` is always independent.
