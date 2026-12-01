@@ -288,7 +288,8 @@ def test_evaluator_launcher_uses_top_level_outcomes_when_details_are_empty(tmp_p
     assert "SECRET REFERENCE PATCH" not in json.dumps(artifacts)
 
 
-@pytest.mark.parametrize("setting", [None, "agent", "time_limit"])
+@pytest.mark.parametrize("setting", [None, "agent", "time_limit", "checksum", "malformed",
+                                     "missing_name", "unreadable"])
 def test_harbor_repeat_groups_preserve_trial_keys(tmp_path, setting):
     from autofa.data.evalrdl_efficiency import collect_evalrdl_efficiency
 
@@ -300,11 +301,17 @@ def test_harbor_repeat_groups_preserve_trial_keys(tmp_path, setting):
         result = json.loads(path.read_bytes())
         result.update(task_name="alpha", config={},
                       verifier_result={"rewards": {"reward": int(i == 0)}})
+        if setting == "checksum":
+            result["task_checksum"] = hashlib.sha256(str(i // 2).encode()).hexdigest()
+        if setting == "malformed" and i == 3:
+            result["config"] = "invalid"
         if i >= 2 and setting == "agent":
             result["agent_info"]["model_info"]["name"] = "second"
         if i >= 2 and setting == "time_limit":
             result["config"]["timeout_multiplier"] = 2
-        path.write_text(json.dumps(result))
+        if setting == "missing_name" and i == 3:
+            del result["task_name"]
+        path.write_text("{" if setting == "unreadable" and i == 3 else json.dumps(result))
     shutil.rmtree(job / "trial")
     (job / "alpha").mkdir()
     (job / "alpha/lock.json").write_text("{}")
@@ -313,10 +320,22 @@ def test_harbor_repeat_groups_preserve_trial_keys(tmp_path, setting):
     assert [(r["problem_id"], r["run_idx"]) for r in rows] == [(str(i), 0) for i in range(4)]
     report = collect_evalrdl_efficiency(SimpleNamespace(reference_data=[imported.reference_data()],
                                                         parquet_paths=[imported.parquet_path]))
-    assert (report["n_problems"], report["n_pass"], report["n_fail"]) == (1, 1, 3)
-    if setting:
+    problems = 2 if setting in {"checksum", "malformed", "missing_name"} else 1
+    assert (report["n_problems"], report["n_pass"], report["n_fail"]) == (
+        problems, 1, 2 if setting == "unreadable" else 3,
+    )
+    if setting == "checksum":
+        assert (report["best_of_label"], report["best_of_n"]) == ("best-of-2", 0.5)
+    elif setting == "unreadable":
+        assert report["n_unscored"] == 1
+    elif setting in {"malformed", "missing_name"}:
         assert report["best_of_n"] is None
-        assert sum("best-of-2" in msg for msg in report["alerts"]) == 2
+        assert any(msg.startswith("3 · best-of-1") for msg in report["alerts"])
+    elif setting:
+        assert report["best_of_n"] is None
+        counts = sorted(msg.split(" · ")[-1] for msg in report["alerts"] if "best-of-2" in msg)
+        assert counts == ["0 passed, 2 failed", "1 passed, 1 failed"]
+        assert any("Significance testing was skipped" in msg for msg in report["warnings"])
     else:
         assert (report["best_of_label"], report["best_of_n"]) == ("best-of-4", 1)
 

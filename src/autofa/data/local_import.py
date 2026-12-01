@@ -376,15 +376,20 @@ def _harbor_analysis_groups(provenance, files):
         if not name:
             continue
         config = receipt.get("config") or {}
+        agent = receipt.get("agent_info") or {}
+        if not isinstance(config, dict) or not isinstance(agent, dict):
+            continue
+        model_info = agent.get("model_info") or {}
+        agent_config = config.get("agent") or {}
+        if not isinstance(model_info, dict) or not isinstance(agent_config, dict):
+            continue
         task = receipt.get("task_checksum") or (
             receipt.get("task_id"), receipt.get("source"), config.get("task"),
         )
         # Group by experimental settings, excluding trial identity and storage locations.
         settings = {k: v for k, v in config.items()
                     if k not in {"trial_name", "trials_dir", "job_id", "task"}}
-        agent = receipt.get("agent_info") or {}
-        model = (agent.get("model_info") or {}).get("name") or (
-            config.get("agent") or {}).get("model_name")
+        model = model_info.get("name") or agent_config.get("model_name")
         rows.append({
             "problem_id": record["task_id"], "run_idx": record["repeat"],
             "analysis_task": _hash((name, task)),

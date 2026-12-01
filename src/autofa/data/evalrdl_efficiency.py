@@ -493,8 +493,11 @@ def _summarize(
     analysis = rollouts
     conditions = []
     if "analysis_condition" in rollouts.columns:
+        rollouts = rollouts.sort("repeat", "task_id")
+        # A raw trial key can equal another rollout's task hash.
         analysis = rollouts.with_columns(
-            pl.coalesce("analysis_task", "task_id").alias("task_id"),
+            pl.coalesce(pl.lit("task:") + pl.col("analysis_task"),
+                        pl.lit("trial:") + pl.col("task_id")).alias("task_id"),
             pl.coalesce("analysis_condition", "task_id").alias("analysis_condition"),
         ).with_columns((pl.col("task_id").cum_count().over("task_id", "analysis_condition") - 1)
                        .alias("repeat"))
@@ -594,12 +597,18 @@ def _summarize(
     payload["pricing"] = pricing
     payload.update(scored["counts"])
     if len(conditions) > 1:
+        notice = "Significance testing was skipped because the rollouts span multiple conditions."
+        warnings.append(notice)
+        payload["alerts"].append(notice)  # The HTML report shows alerts alongside provenance.
         payload.update(best_of_n=None, best_of_label="See conditions")
         for part in conditions:
             c = _scored(part)["counts"]
             success = f"{c['best_of_n']:.0%}" if c["best_of_n"] is not None else "unscored"
-            model, _, digest = part["analysis_condition"][0].rpartition(" / ")
-            payload["alerts"].append(f"{model} ({digest[:8]}) · {c['best_of_label']} {success} · "
+            label = part["analysis_condition"][0]
+            model, _, digest = label.rpartition(" / ")
+            if model:
+                label = f"{model} ({digest[:8]})"
+            payload["alerts"].append(f"{label} · {c['best_of_label']} {success} · "
                                      f"{c['n_pass']} passed, {c['n_fail']} failed")
     scored_attempts = payload["n_pass"] + payload["n_fail"]
     payload["accuracy"] = (
@@ -624,11 +633,11 @@ def _summarize(
         samples[name] = sample
     payload["metrics"] = metrics
     if not metrics and scored_attempts == 0:
-        payload["alerts"] = [
+        payload["alerts"].append(
             "This EvalRDL import contains rollout identities, but no scored results "
             "or efficiency measurements. The selected export does not include the "
             "full rollout records needed to build this report."
-        ]
+        )
     payload["_samples"] = samples
     payload["_attempts"] = {
         "task_id": [str(task) for task in rollouts["task_id"].to_list()],

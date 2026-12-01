@@ -42,6 +42,8 @@ discovery-internal use of the words.
 | **Evaluation run** | A completed benchmark run that AutoFA reads: a local NeMo Gym or Harbor folder, or a remote EvalRDL run. AutoFA does not launch evaluations. | eval run, source run |
 | **Task** | One benchmark problem. A task can have several rollouts. | datapoint |
 | **Rollout** | One agent attempt at one task, with its trace, reward and grader evidence. A **failed rollout** is a healthy, scored rollout with `reward <= 0` by default; taxonomy classification accepts other thresholds through `--reward`, and remote runs use the outcome labels their API reports. | episode, trajectory (for the whole rollout), sample, example |
+| **Evaluation settings** | The recorded agent, model and trial configuration used for a rollout, including time limits and verifier settings. | |
+| **Condition grouping** | Collecting rollouts that share evaluation settings so the report can calculate best-of results for each task within each condition. | |
 | **Attempt** | Used only in metric names: *attempt-level* metrics and *attempt recall* count each rollout separately, while *task-level* metrics count each task once. | attempt as a general synonym of rollout |
 | **Trace** | The recorded events of a rollout: messages, tool calls, tool results and their metadata. Tools and fields that expose its parsed step sequence say *trajectory*, as in `get_trajectory` and `trajectory_steps`. | transcript, log (for a single rollout) |
 | **Item** | The object a detector receives for one rollout in `detect(item)`. | |

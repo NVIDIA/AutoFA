@@ -8,8 +8,9 @@ Parquet and trajectory JSONL inputs use the generic file loader.
 Automatic detection uses the bundled public reader dispatch. A standalone Harbor
 job needs its own configuration, including `jobs_dir`; an unrelated `config.json`
 is insufficient. A Gym or other supported host that embeds Harbor is imported as
-the host's complete run. Standalone Harbor reports group repeats by recorded task
-and evaluation settings. Reimport the source job to refresh an older report.
+the host's complete run. Standalone Harbor reports group rollouts by task and evaluation
+settings. Reimporting an older job with the updated importer creates a new snapshot.
+Existing snapshots remain immutable.
 
 For recognized runs, the bundled readers and importer produce versioned schema
 tables. The bundled AutoFA exporter supplies the canonical columns and labels;
