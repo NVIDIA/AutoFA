@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
+from pathlib import PurePosixPath
 
 from evalrdl_readers.core import Answer, Sources, Unreadable
 
@@ -49,6 +51,36 @@ def trial_result(src: Sources):
         None if not isinstance(exc, dict) else exc.get("exception_type"),
         key=key,
     )
+
+
+def job_repeats(src: Sources):
+    """Number repeated attempts within a standalone Harbor job, in stable path order."""
+    groups = defaultdict(list)
+    trial_names = {PurePosixPath(doc.relpath).parent.name for doc in src.all}
+    for doc in src.docs():
+        result = doc.json()
+        task = dig(result, "task_name")
+        if not isinstance(task, str) or not task.strip():
+            continue
+        # A display name alone cannot distinguish different datasets or policies.
+        task_identity = result.get("task_checksum") or (
+            result.get("task_id"), result.get("source"), dig(result, "config", "task"),
+        )
+        identity = (
+            task_identity,
+            dig(result, "agent_info", "name"), dig(result, "agent_info", "model_info", "name"),
+            dig(result, "config", "agent"),
+        )
+        groups[task].append((doc.relpath, identity))
+    for task, trials in groups.items():
+        # An incomplete trial can retain its directory as its task key at repeat zero.
+        if task in trial_names and all(PurePosixPath(path).parent.name != task for path, _ in trials):
+            continue
+        if len(trials) < 2 or any(identity != trials[0][1] for _, identity in trials):
+            continue
+        for repeat, (path, _) in enumerate(trials):
+            yield Answer("rollout.repeat", repeat, key=(PurePosixPath(path).parent.name,),
+                         input_key=path)
 
 
 def trial_reward(src: Sources):

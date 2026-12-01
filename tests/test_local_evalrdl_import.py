@@ -288,6 +288,44 @@ def test_evaluator_launcher_uses_top_level_outcomes_when_details_are_empty(tmp_p
     assert "SECRET REFERENCE PATCH" not in json.dumps(artifacts)
 
 
+def test_repeated_harbor_trials_keep_task_identity_and_separate_traces(tmp_path):
+    run = harbor_run(tmp_path / "job")
+    original = run / "trial"
+    for trial, task, reward in (
+        ("d", "beta", 1), ("c", "alpha", 1), ("b", "beta", 1), ("a", "alpha", 0),
+    ):
+        path = run / trial
+        shutil.copytree(original, path)
+        result_file = path / "result.json"
+        result = json.loads(result_file.read_text())
+        result.update(task_name=task, task_checksum=hashlib.sha256(task.encode()).hexdigest(),
+                      task_id={"path": f"{trial}/{task}"},
+                      verifier_result={"rewards": {"reward": reward}})
+        result_file.write_text(json.dumps(result))
+        trajectory = path / "agent/trajectory.json"
+        trajectory.write_text(trajectory.read_text().replace("Finished", f"Finished {trial}"))
+    shutil.rmtree(original)
+    imported = import_local_run(run)
+    rows = pq.read_table(imported.parquet_path).to_pylist()
+    assert [(r["problem_id"], r["run_idx"], r["reward"]) for r in rows] == [
+        ("alpha", 0, 0), ("alpha", 1, 1), ("beta", 0, 1), ("beta", 1, 1),
+    ]
+    for row, trial in zip(rows, "acbd", strict=True):
+        assert f"Finished {trial}" in row["response_text"]
+
+
+def test_harbor_shared_display_name_across_datasets_keeps_trial_keys(tmp_path):
+    run = harbor_run(tmp_path / "job")
+    shutil.copytree(run / "trial", run / "other")
+    for trial in ("trial", "other"):
+        path = run / trial / "result.json"
+        result = json.loads(path.read_text())
+        result["task_id"] = {"path": f"{trial}/same-name"}
+        path.write_text(json.dumps(result))
+    rows = pq.read_table(import_local_run(run).parquet_path).to_pylist()
+    assert {(r["problem_id"], r["run_idx"]) for r in rows} == {("trial", 0), ("other", 0)}
+
+
 def test_harbor_tool_results_labels_metadata_and_artifacts(tmp_path):
     full = "recorded observation\n" * 4000
     run = harbor_run(tmp_path / "harbor", text=full)
