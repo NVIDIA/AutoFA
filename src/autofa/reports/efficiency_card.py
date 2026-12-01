@@ -1087,12 +1087,6 @@ _OVERVIEW_JS = "\n" + _OVERVIEW_MARKER + r"""
         <div class="kpi-card"><div class="kpi-eyebrow">Rollouts</div>
           <div class="kpi-value">${report.n_items}</div></div>
       </div>
-      ${report.conditions?.length ? `<h3>Results by evaluation condition</h3>
-        <table><thead><tr><th>Model</th><th>Condition</th><th>Tasks</th><th>Pass / scored</th>
-        <th>Observed success</th></tr></thead><tbody>${report.conditions.map(c => `<tr>
-        <td>${escapeHtml(c.model)}</td><td>${escapeHtml(c.condition.slice(0, 8))}</td>
-        <td>${c.n_problems}</td><td>${c.n_pass} / ${c.n_pass + c.n_fail}</td>
-        <td>${escapeHtml(c.best_of_label)} · ${rate(c.best_of_n)}</td></tr>`).join('')}</tbody></table>` : ''}
       ${provenance}
       ${summaryBox(report)}
       ${section(report, 'cost', costTitle, costNote)}

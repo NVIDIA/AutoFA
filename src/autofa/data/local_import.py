@@ -33,8 +33,8 @@ from autofa.data.source_errors import SourceDataError
 from autofa.data.source_normalization import _validate_identities, normalize_events
 from autofa.data.source_request_references import attach_event_requests
 
-# Harbor datasets carry analysis groups separately from their trace lookup keys.
-IMPORT_VERSION = 8
+# Version 6 snapshots trusted inline/source-field artifacts into immutable local stores.
+IMPORT_VERSION = 6
 LIBRARY_REVISION = "f88df243c3d19a01b01305df0c3a512f71cb91d9"
 _METADATA = {"eval_metadata.json", "metadata.yaml", "run_config.yml", "results.yml"}
 
@@ -228,6 +228,12 @@ def import_local_run(
         model_id,
         benchmark,
     ]
+    dispatch = reader_dispatch()
+    reader = dispatch.pick(tree)
+    if reader is None:
+        raise SourceDataError(f"No declared reader recognizes {path}")
+    if reader.name == "harbor":
+        identity.append("harbor-task-groups")
     if efficiency_only:
         identity.append("efficiency")
     store_id = _hash(identity)
@@ -244,8 +250,7 @@ def import_local_run(
     store = root / store_id
     if store.exists() and not force:
         return _import_result(store)
-    dispatch = reader_dispatch()
-    result = dispatch.read(tree)
+    result = reader.read(tree)
     if not result.claimed:
         raise SourceDataError(f"No declared reader recognizes {path}")
     # Source run identity follows bytes, independently of adapter version and cache location.
@@ -374,8 +379,7 @@ def _harbor_analysis_groups(provenance, files):
         task = receipt.get("task_checksum") or (
             receipt.get("task_id"), receipt.get("source"), config.get("task"),
         )
-        # Retain experimental settings (including time limits, verifier and instructions).
-        # Trial bookkeeping and the separately identified task can vary across repeats.
+        # Group by experimental settings, excluding trial identity and storage locations.
         settings = {k: v for k, v in config.items()
                     if k not in {"trial_name", "trials_dir", "job_id", "task"}}
         agent = receipt.get("agent_info") or {}
@@ -384,7 +388,7 @@ def _harbor_analysis_groups(provenance, files):
         rows.append({
             "problem_id": record["task_id"], "run_idx": record["repeat"],
             "analysis_task": _hash((name, task)),
-            "analysis_condition": _hash((agent, settings)), "analysis_model": model or "Unknown",
+            "analysis_condition": f"{model or 'Unknown'} / {_hash((agent, settings))}",
         })
     return rows
 

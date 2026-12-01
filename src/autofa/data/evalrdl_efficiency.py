@@ -299,16 +299,14 @@ def collect_evalrdl_efficiency(run: Any, pricing: dict[str, Any] | None = None) 
             )
             for name, frame in combined.items()
         }
-    # The managed Harbor snapshot owns these analysis labels, even for a filtered cohort.
     if tables:
         dataset = tables[0].parent / "dataset.parquet"
-        if dataset.is_file() and "analysis_condition" in pl.read_parquet_schema(dataset):
-            groups = pl.read_parquet(dataset, columns=[
-                "problem_id", "run_idx", "analysis_task", "analysis_condition", "analysis_model",
-            ]).rename({"problem_id": "task_id", "run_idx": "repeat"})
-            combined["rollouts"] = combined["rollouts"].join(
-                groups, on=["task_id", "repeat"], how="left", validate="1:1", maintain_order="left",
-            )
+        if dataset.exists() and "analysis_task" in pl.read_parquet_schema(dataset):
+            keys = {"problem_id": "task_id", "run_idx": "repeat"}
+            columns = [*keys, "analysis_task", "analysis_condition"]
+            labels = pl.read_parquet(dataset, columns=columns).rename(keys)
+            combined["rollouts"] = combined["rollouts"].join(labels, on=list(keys.values()),
+                                                              how="left", validate="1:1")
     return _summarize(
         combined["rollouts"],
         combined["events"],
@@ -479,35 +477,6 @@ def _json_rows(db: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> 
     )
 
 
-def _analysis_groups(rollouts: pl.DataFrame) -> tuple[pl.DataFrame, list[dict]]:
-    """Separate the analysis population from the immutable trace addresses."""
-    if "analysis_condition" not in rollouts.columns:
-        return rollouts, []
-    conditions = []
-    # Compute repeats on the selected attempts. Keep the original keys for all trace joins.
-    analysis = rollouts.with_columns(
-        pl.coalesce("analysis_task", "task_id").alias("task_id"),
-        pl.col("analysis_condition").fill_null(pl.col("task_id")),
-    ).with_columns(
-        (pl.col("task_id").cum_count().over("task_id", "analysis_condition") - 1)
-        .cast(pl.Int64).alias("repeat")
-    )
-    for condition in analysis.partition_by("analysis_condition", maintain_order=True):
-        split = _scored(condition)
-        counts = split["counts"]
-        outcomes = _problem_outcomes(condition, split["groups"])
-        widths = {len(attempts) for attempts in outcomes.values()}
-        if len(widths) == 1:
-            counts["best_of_label"] = f"best-of-{widths.pop()}"
-        elif widths:
-            counts["best_of_label"] = "Any pass (unequal attempts)"
-        conditions.append({
-            "model": condition["analysis_model"][0] or "Unknown",
-            "condition": condition["analysis_condition"][0], **counts,
-        })
-    return analysis, conditions
-
-
 def _summarize(
     rollouts: pl.DataFrame,
     events: pl.DataFrame,
@@ -521,14 +490,16 @@ def _summarize(
         payload["warnings"] = ["EvalRDL rollouts are empty, so no efficiency metrics were computed."]
         return payload
 
-    analysis, conditions = _analysis_groups(rollouts)
+    analysis = rollouts
+    conditions = []
+    if "analysis_condition" in rollouts.columns:
+        analysis = rollouts.with_columns(
+            pl.coalesce("analysis_task", "task_id").alias("task_id"),
+            pl.coalesce("analysis_condition", "task_id").alias("analysis_condition"),
+        ).with_columns((pl.col("task_id").cum_count().over("task_id", "analysis_condition") - 1)
+                       .alias("repeat"))
+        conditions = analysis.partition_by("analysis_condition", maintain_order=True)
     scored = _scored(analysis)
-    if len(conditions) == 1:
-        scored["counts"]["best_of_label"] = conditions[0]["best_of_label"]
-    elif conditions:
-        scored["counts"].update(best_of_n=None, best_of_label="See conditions")
-        warnings.append("Best-of results are reported per evaluation condition. "
-                        "Cross-condition significance tests are omitted.")
     has_agent_activity = _has_agent_activity(rollouts, tool_calls)
     agent_metrics = {"n_turns", "n_tool_calls"}
     catalog = [
@@ -623,7 +594,13 @@ def _summarize(
     payload["pricing"] = pricing
     payload.update(scored["counts"])
     if len(conditions) > 1:
-        payload["conditions"] = conditions
+        payload.update(best_of_n=None, best_of_label="See conditions")
+        for part in conditions:
+            c = _scored(part)["counts"]
+            success = f"{c['best_of_n']:.0%}" if c["best_of_n"] is not None else "unscored"
+            model, _, digest = part["analysis_condition"][0].rpartition(" / ")
+            payload["alerts"].append(f"{model} ({digest[:8]}) · {c['best_of_label']} {success} · "
+                                     f"{c['n_pass']} passed, {c['n_fail']} failed")
     scored_attempts = payload["n_pass"] + payload["n_fail"]
     payload["accuracy"] = (
         payload["n_pass"] / scored_attempts if scored_attempts else None
@@ -1539,7 +1516,10 @@ def _scored(rollouts: pl.DataFrame) -> dict[str, Any]:
     problems = _problem_outcomes(rollouts, groups)
     best = [any(ok for _repeat, ok in rows) for rows in problems.values() if rows]
     repeats = {repeat for rows in problems.values() for repeat, _ok in rows}
-    width = max(repeats) + 1 if repeats else 1
+    label = f"best-of-{max(repeats) + 1 if repeats else 1}"
+    if "analysis_condition" in rollouts.columns and problems:
+        widths = {len(attempts) for attempts in problems.values()}
+        label = f"best-of-{widths.pop()}" if len(widths) == 1 else "Any pass (unequal attempts)"
     return {
         "groups": groups,
         "counts": {
@@ -1548,7 +1528,7 @@ def _scored(rollouts: pl.DataFrame) -> dict[str, Any]:
             "n_unscored": groups.count("unscored"),
             "n_problems": len(problems),
             "best_of_n": (sum(best) / len(best)) if best else None,
-            "best_of_label": f"best-of-{width}",
+            "best_of_label": label,
         },
     }
 
