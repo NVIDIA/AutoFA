@@ -406,6 +406,38 @@ def test_unsupported_host_is_not_assumed_to_support_automation(setup):
         module.capabilities(setup.config, runner=lambda *args, **kwargs: (0, "old CLI"))
 
 
+def test_antigravity_cli_owns_host_supervision_without_a_review_worker(setup):
+    """agy can be the monitoring host; it has no bounded CLI interface for detached reviews."""
+    host = {"kind": "agy", "executable": "verified-agy", "session_id": "conversation-1"}
+    config = {**setup.config, "supervision_mode": "host", "runs": [], "host": host}
+    assert module.validate_config(config)["host"]["kind"] == "agy"
+    calls = []
+
+    def help_only(command, **kwargs):
+        calls.append(command)
+        return 0, "Usage of agy"
+
+    result = module.capabilities(config, runner=help_only)
+    assert calls == [["verified-agy", "--help"]]
+    assert result["kind"] == "agy" and result["help_verified"]
+    assert result["inference_started"] is False
+    assert result["conversation_delivery"] == "unverified_until_watch_ack"
+    module.ready_to_start(config)
+
+    with pytest.raises(ValueError, match="exact session_id"):
+        module.validate_config({**config, "host": {"kind": "agy"}})
+    # Reviewer mode must not fall through to another CLI's review command line.
+    setup.config["host"] = {"kind": "agy", "model": "chosen"}
+    with pytest.raises(ValueError, match="host-owned supervision only"):
+        module.validate_config(setup.config)
+
+
+def test_unknown_host_kind_names_every_supported_kind(setup):
+    setup.config["host"] = {"kind": "other-agent"}
+    with pytest.raises(ValueError, match="codex, claude, agy or command"):
+        module.validate_config(setup.config)
+
+
 def test_custom_adapter_capability_probe_and_configuration_do_not_start_review(setup):
     result = module.capabilities(setup.config)
     assert result["review_protocol"] == 1

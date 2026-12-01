@@ -79,7 +79,9 @@ Then choose **one** of the following ways to use it.
 
 ### Option A: ask your coding agent (recommended)
 
-Open the checkout in Claude Code or Codex and describe what you want:
+Open the checkout in Claude Code or Codex and describe what you want. Another agent that
+reads `AGENTS.md`, such as [Antigravity CLI](https://antigravity.google/docs/skills) (`agy`),
+can also be the host; AutoFA still runs its analyses through Claude Code or Codex:
 
 ```text
 Read AGENTS.md, set up AutoFA, and analyze these runs: <links or paths>.
@@ -91,7 +93,7 @@ audio and video support, registers the `autofa-driver` skill and continues as yo
 analysis driver: it helps choose models and effort, picks the right workflow, monitors
 progress, and summarizes findings with suggested next steps. Leave out the analysis goal
 to set up only. Later, invoke the skill directly with `/autofa-driver` in Claude Code or
-`$autofa-driver` in Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
+Antigravity CLI, or `$autofa-driver` in Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
 [operating AutoFA through the driver](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) for monitoring, stopping
 and cost reporting.
 

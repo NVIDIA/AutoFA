@@ -82,17 +82,23 @@ files and carrying over only agreed overrides and credential references.
 ## Register the driver with the current host
 
 Identify the **host agent** for this conversation. It need not be the Codex/Claude harness
-chosen to execute AutoFA analyses. Install the driver for that host only, using its advertised
-skill roots and configured overrides. Inspect an existing `autofa-driver` registration first.
+chosen to execute AutoFA analyses: a host such as Antigravity CLI operates AutoFA, while
+analyses still run through Codex or Claude Code. Install the driver for that host only, using
+its advertised skill roots and configured overrides. Inspect an existing `autofa-driver`
+registration first.
 
 | Host | Current user skill location, unless the host specifies another |
 |---|---|
 | Codex | `~/.agents/skills/autofa-driver`; some installations advertise `$CODEX_HOME/skills` or `~/.codex/skills` instead. Use one supported location, not duplicate registrations. |
 | Claude Code | `~/.claude/skills/autofa-driver` |
+| Antigravity CLI (`agy`) | `~/.gemini/config/skills/autofa-driver`, which the Antigravity App shares. Use `~/.gemini/antigravity-cli/skills/autofa-driver` to register it for the CLI alone. |
 | Another agent | Its supported skill installation mechanism; direct reading remains available when it has no skill catalog. |
 
 Both [Codex](https://learn.chatgpt.com/docs/build-skills) and
 [Claude Code](https://code.claude.com/docs/en/skills) support symlinked skill directories.
+[Antigravity CLI](https://antigravity.google/docs/skills) follows a link in its user skill
+locations but not inside a workspace `.agents/skills` directory, so register the driver in a
+user location.
 Where supported, create a link named `autofa-driver` to this checkout's absolute
 `agent-skills/autofa-driver` path. Create only the necessary parent directory. A link already
 resolving to this source is a successful no-op. If links are unavailable, copy the entire
@@ -109,14 +115,17 @@ and any unresolved conflict instead of claiming a different package is installed
 Use the host's supported refresh/discovery mechanism when available. If its named skill catalog
 has not refreshed, keep using the already-read skill in this conversation and state that named
 invocation is pending. Codex normally detects changes automatically; Claude Code supports
-`/reload-skills` for a newly created skill root. Do not pass host slash commands to a shell.
-Once discovered, use `$autofa-driver` in Codex or `/autofa-driver` in Claude Code. Local file
-registration does not install into a different machine or a cloud-only host.
+`/reload-skills` for a newly created skill root; Antigravity CLI supports `/skills reload` and
+also discovers skills when a conversation starts. Do not pass host slash commands to a shell.
+Once discovered, use `$autofa-driver` in Codex or `/autofa-driver` in Claude Code and
+Antigravity CLI. Local file registration does not install into a different machine or a
+cloud-only host.
 
 The canonical package is `agent-skills/autofa-driver/`. Do not copy it into repository `skills/`,
 `src/autofa/skills/`, AutoFA's `skill_paths`, native prompts or judge context. Repository
 `CLAUDE.md` imports `AGENTS.md` so the bootstrap is shared with Claude hosts that use that
-[project instruction convention](https://code.claude.com/docs/en/memory#agentsmd).
+[project instruction convention](https://code.claude.com/docs/en/memory#agentsmd). Antigravity
+CLI reads `AGENTS.md` itself, as Codex does, and needs no additional file.
 
 ## Check access and continue
 
@@ -125,7 +134,9 @@ and detector LLM endpoint choices. Reuse configured/authenticated harnesses; sta
 `codex login status` and `claude auth status` do not establish model access or quota. If the
 selected CLI is missing, install it through its official supported method. See
 [configuration](configuration.md#credentials-and-harness-selection) for executable overrides
-and the Claude SDK's bundled CLI option.
+and the Claude SDK's bundled CLI option. The harness is always Codex or Claude Code: when the
+host is another agent, such as Antigravity CLI, one of them must still be installed and
+signed in, and the host's own sign-in does not provide it.
 
 Sign-in and API credentials can require user participation. Give the specific login action
 or credential configuration location, then continue independent setup while waiting. Never

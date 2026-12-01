@@ -42,9 +42,11 @@ Configure the guard **before a native run exists**:
 }
 ```
 
-Use `kind: "claude"` for Claude Code, independently of the native AutoFA harness. The helper
-does not guess a session ID from an unrelated recent session. Obtain it from the host's supported
-session surface. `host.executable` can identify a non-default installed CLI. Configure/doctor are
+Use `kind: "claude"` for Claude Code and `kind: "agy"` for Antigravity CLI, independently of
+the native AutoFA harness. The helper does not guess a session ID from an unrelated recent
+session. Obtain it from the host's supported session surface; for Antigravity CLI that is the
+conversation ID that `agy conversations list` reports and `agy --conversation` resumes.
+`host.executable` can identify a non-default installed CLI. Configure/doctor are
 read-only with respect to inference. Doctor checks local CLI help, not an active goal or wakeup.
 
 Saved-report publication and verification each allow 900 seconds by default. Set
@@ -124,6 +126,11 @@ revision or owner invalidates old acknowledgments and delayed actions.
   available, and run the watch stream with the exposed `Monitor` tool. Schedule a ten-minute
   review with `CronCreate`/`/loop` when supported. `/goal` background check-ins alone are too
   sparse. Renew expired monitors and delete owned scheduled tasks on completion/stop.
+- **Antigravity CLI:** persist the campaign goal and keep the current conversation waiting on
+  bounded watch/process events. Use its `/goal` or `/schedule` command only when it is actually
+  available in the session, and verify the resulting goal or timer instead of assuming it.
+  There is no built-in `agy` review worker: host-owned supervision is the supported mode, and a
+  detached reviewer needs a custom command adapter.
 - **No supported asynchronous continuation:** use bounded foreground waits while monitoring
   is active, keeping unchanged waits silent until the agreed review/update time or a meaningful
   event. The wait limit does not reduce the ten-minute communication interval. If the user
@@ -221,6 +228,8 @@ no mutation fence, and never releases a saved stop. Complete delivery without re
 
 `scripts/supervisor.py` is a standard-library Python 3.9+ service. It supports Codex and
 Claude CLI review workers, plus a command adapter for a host's supported continuation API.
+`kind: "agy"` is rejected in this mode: Antigravity CLI's print mode offers no tool allowlist
+or isolated MCP configuration with which to bound a review, so use a command adapter there.
 The outer host may differ from AutoFA's discovery/judge harness. Before paying for reviews:
 
 1. Follow workflow discovery and verify the native executable, checkout and scoped config.
