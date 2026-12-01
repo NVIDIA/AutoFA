@@ -299,6 +299,16 @@ def collect_evalrdl_efficiency(run: Any, pricing: dict[str, Any] | None = None) 
             )
             for name, frame in combined.items()
         }
+    # The managed Harbor snapshot owns these analysis labels, even for a filtered cohort.
+    if tables:
+        dataset = tables[0].parent / "dataset.parquet"
+        if dataset.is_file() and "analysis_condition" in pl.read_parquet_schema(dataset):
+            groups = pl.read_parquet(dataset, columns=[
+                "problem_id", "run_idx", "analysis_task", "analysis_condition", "analysis_model",
+            ]).rename({"problem_id": "task_id", "run_idx": "repeat"})
+            combined["rollouts"] = combined["rollouts"].join(
+                groups, on=["task_id", "repeat"], how="left", validate="1:1", maintain_order="left",
+            )
     return _summarize(
         combined["rollouts"],
         combined["events"],
@@ -469,6 +479,35 @@ def _json_rows(db: sqlite3.Connection, table: str, columns: tuple[str, ...]) -> 
     )
 
 
+def _analysis_groups(rollouts: pl.DataFrame) -> tuple[pl.DataFrame, list[dict]]:
+    """Separate the analysis population from the immutable trace addresses."""
+    if "analysis_condition" not in rollouts.columns:
+        return rollouts, []
+    conditions = []
+    # Compute repeats on the selected attempts. Keep the original keys for all trace joins.
+    analysis = rollouts.with_columns(
+        pl.coalesce("analysis_task", "task_id").alias("task_id"),
+        pl.col("analysis_condition").fill_null(pl.col("task_id")),
+    ).with_columns(
+        (pl.col("task_id").cum_count().over("task_id", "analysis_condition") - 1)
+        .cast(pl.Int64).alias("repeat")
+    )
+    for condition in analysis.partition_by("analysis_condition", maintain_order=True):
+        split = _scored(condition)
+        counts = split["counts"]
+        outcomes = _problem_outcomes(condition, split["groups"])
+        widths = {len(attempts) for attempts in outcomes.values()}
+        if len(widths) == 1:
+            counts["best_of_label"] = f"best-of-{widths.pop()}"
+        elif widths:
+            counts["best_of_label"] = "Any pass (unequal attempts)"
+        conditions.append({
+            "model": condition["analysis_model"][0] or "Unknown",
+            "condition": condition["analysis_condition"][0], **counts,
+        })
+    return analysis, conditions
+
+
 def _summarize(
     rollouts: pl.DataFrame,
     events: pl.DataFrame,
@@ -482,7 +521,14 @@ def _summarize(
         payload["warnings"] = ["EvalRDL rollouts are empty, so no efficiency metrics were computed."]
         return payload
 
-    scored = _scored(rollouts)
+    analysis, conditions = _analysis_groups(rollouts)
+    scored = _scored(analysis)
+    if len(conditions) == 1:
+        scored["counts"]["best_of_label"] = conditions[0]["best_of_label"]
+    elif conditions:
+        scored["counts"].update(best_of_n=None, best_of_label="See conditions")
+        warnings.append("Best-of results are reported per evaluation condition. "
+                        "Cross-condition significance tests are omitted.")
     has_agent_activity = _has_agent_activity(rollouts, tool_calls)
     agent_metrics = {"n_turns", "n_tool_calls"}
     catalog = [
@@ -576,11 +622,13 @@ def _summarize(
     payload["n_items"] = rollouts.height
     payload["pricing"] = pricing
     payload.update(scored["counts"])
+    if len(conditions) > 1:
+        payload["conditions"] = conditions
     scored_attempts = payload["n_pass"] + payload["n_fail"]
     payload["accuracy"] = (
         payload["n_pass"] / scored_attempts if scored_attempts else None
     )
-    if payload["best_of_n"] is None:
+    if not scored_attempts:
         warnings.append("EvalRDL did not record rollout reward, so pass rate was not computed.")
     payload["warnings"] = warnings
     payload["has_agent_activity"] = has_agent_activity
@@ -592,7 +640,8 @@ def _summarize(
             continue
         source = pricing["source"] if name == _SIMULATED_COST[0] else "evalrdl"
         metric, sample = _metric_summary(
-            name, label, unit, series, scored["groups"], rollouts, source=source
+            name, label, unit, series, scored["groups"], analysis, source=source,
+            compare=len(conditions) <= 1
         )
         metrics.append(metric)
         samples[name] = sample
@@ -607,6 +656,9 @@ def _summarize(
     payload["_attempts"] = {
         "task_id": [str(task) for task in rollouts["task_id"].to_list()],
         "repeat": [int(repeat or 0) for repeat in rollouts["repeat"].to_list()],
+        "analysis_task_id": analysis["task_id"].to_list(),
+        "analysis_repeat": analysis["repeat"].to_list(),
+        "compare": len(conditions) <= 1,
         "groups": scored["groups"],
         "values": {
             name: values[name].to_list() for name in CARD_METRICS if name in values
@@ -617,7 +669,7 @@ def _summarize(
         if has_agent_activity else []
     )
     payload["provenance"] = _provenance(
-        rollouts=rollouts,
+        rollouts=analysis,
         scored=scored,
         values=values,
         origins=origins,
@@ -700,7 +752,9 @@ def _provenance(
         present=scored_problems,
         total=total_problems,
         status="derived",
-        detail="Share of tasks with at least one passing scored rollout.",
+        detail=("Share of tasks with at least one passing scored rollout within each "
+                "evaluation condition." if "analysis_condition" in rollouts.columns else
+                "Share of tasks with at least one passing scored rollout."),
     )
 
     labels = {name: label for name, label, *_ in _METRICS}
@@ -1531,6 +1585,7 @@ def _metric_summary(
     rollouts: pl.DataFrame,
     *,
     source: str = "evalrdl",
+    compare: bool = True,
 ) -> tuple[dict[str, Any], dict[str, list[float]]]:
     from collections import defaultdict
 
@@ -1564,7 +1619,7 @@ def _metric_summary(
         "pass": _stats(buckets["pass"]),
         "fail": _stats(buckets["fail"]),
     }
-    test = _problem_cluster_permutation_test(clusters, metric=name)
+    test = _problem_cluster_permutation_test(clusters, metric=name) if compare else None
     if test is not None:
         metric["permutation_test"] = test
     return metric, buckets

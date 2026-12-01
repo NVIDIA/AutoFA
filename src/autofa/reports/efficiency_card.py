@@ -1087,6 +1087,12 @@ _OVERVIEW_JS = "\n" + _OVERVIEW_MARKER + r"""
         <div class="kpi-card"><div class="kpi-eyebrow">Rollouts</div>
           <div class="kpi-value">${report.n_items}</div></div>
       </div>
+      ${report.conditions?.length ? `<h3>Results by evaluation condition</h3>
+        <table><thead><tr><th>Model</th><th>Condition</th><th>Tasks</th><th>Pass / scored</th>
+        <th>Observed success</th></tr></thead><tbody>${report.conditions.map(c => `<tr>
+        <td>${escapeHtml(c.model)}</td><td>${escapeHtml(c.condition.slice(0, 8))}</td>
+        <td>${c.n_problems}</td><td>${c.n_pass} / ${c.n_pass + c.n_fail}</td>
+        <td>${escapeHtml(c.best_of_label)} · ${rate(c.best_of_n)}</td></tr>`).join('')}</tbody></table>` : ''}
       ${provenance}
       ${summaryBox(report)}
       ${section(report, 'cost', costTitle, costNote)}
@@ -1446,6 +1452,8 @@ def _card_sections(
     groups = attempts["groups"]
     tasks, repeats = attempts["task_id"], attempts["repeat"]
     row_of = {key: row for row, key in enumerate(zip(tasks, repeats, strict=True))}
+    cluster_tasks = attempts.get("analysis_task_id", tasks)
+    cluster_repeats = attempts.get("analysis_repeat", repeats)
     cards = {}
     for card, detector in detectors.items():
         matches = detector.get("matches")
@@ -1478,8 +1486,8 @@ def _card_sections(
                 )
                 split[group].append(number)
                 if group != "other":
-                    clusters[("evalrdl", "", tasks[row])].append(
-                        (repeats[row], number, group == "correct"),
+                    clusters[("evalrdl", "", cluster_tasks[row])].append(
+                        (cluster_repeats[row], number, group == "correct"),
                     )
             shown = {
                 group: _chart_group(
@@ -1489,7 +1497,8 @@ def _card_sections(
             }
             if not shown["card"] or not shown["correct"]:
                 continue
-            test = _problem_cluster_permutation_test(clusters, metric=f"{card}:{name}")
+            test = (_problem_cluster_permutation_test(clusters, metric=f"{card}:{name}")
+                    if attempts.get("compare", True) else None)
             charts[name] = {
                 "label": _chart_label(name, metric_data[name]),
                 "unit": str(metric_data[name].get("unit") or ""),

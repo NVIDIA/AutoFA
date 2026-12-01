@@ -10,6 +10,14 @@ job needs its own configuration, including `jobs_dir`; an unrelated `config.json
 is insufficient. A Gym or other supported host that embeds Harbor is imported as
 the host's complete run.
 
+For standalone Harbor jobs, AutoFA keeps the trial lookup key and records separate
+task and evaluation-condition identities for analysis. Discovery counts distinct
+failed tasks. Efficiency reports compare repeats within the recorded model and
+trial settings, including time limits and verifier configuration. When a job
+contains multiple conditions, the report shows best-of results for each one.
+Exports that omit configuration can only be grouped using the metadata they retain.
+Reimport the source job to apply this grouping to a new snapshot.
+
 For recognized runs, the bundled readers and importer produce versioned schema
 tables. The bundled AutoFA exporter supplies the canonical columns and labels;
 the same rich normalization used for downloaded runs adds the full conversation,

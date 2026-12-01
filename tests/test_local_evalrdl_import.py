@@ -288,30 +288,48 @@ def test_evaluator_launcher_uses_top_level_outcomes_when_details_are_empty(tmp_p
     assert "SECRET REFERENCE PATCH" not in json.dumps(artifacts)
 
 
-def test_repeated_harbor_trials_keep_task_identity_and_separate_traces(tmp_path):
+@pytest.mark.parametrize("variant", ["same", "models", "timeouts"])
+def test_harbor_groups_are_independent_of_trace_identity(tmp_path, variant):
+    from autofa.data.evalrdl_efficiency import collect_evalrdl_efficiency
+    from autofa.session.family_coverage import failed_task_inventory
+
     run = harbor_run(tmp_path / "job")
-    original = run / "trial"
-    for trial, task, reward in (
-        ("d", "beta", 1), ("c", "alpha", 1), ("b", "beta", 1), ("a", "alpha", 0),
-    ):
+    for i, trial in enumerate(("d", "c", "b", "a")):
         path = run / trial
-        shutil.copytree(original, path)
+        shutil.copytree(run / "trial", path)
         result_file = path / "result.json"
         result = json.loads(result_file.read_text())
-        result.update(task_name=task, task_checksum=hashlib.sha256(task.encode()).hexdigest(),
-                      task_id={"path": f"{trial}/{task}"},
-                      verifier_result={"rewards": {"reward": reward}})
+        result.update(task_name="alpha", task_checksum="shared", task_id={"path": f"{trial}/alpha"},
+                      verifier_result={"rewards": {"reward": int(i == 0)}})
+        result["config"] = {"timeout_multiplier": 2 if variant == "timeouts" and i >= 2 else 1}
+        if variant == "models" and i >= 2:
+            result["agent_info"]["model_info"]["name"] = "other-model"
         result_file.write_text(json.dumps(result))
         trajectory = path / "agent/trajectory.json"
         trajectory.write_text(trajectory.read_text().replace("Finished", f"Finished {trial}"))
-    shutil.rmtree(original)
+    shutil.rmtree(run / "trial")
+    (run / "alpha").mkdir()
+    (run / "alpha/lock.json").write_text("{}")
     imported = import_local_run(run)
     rows = pq.read_table(imported.parquet_path).to_pylist()
-    assert [(r["problem_id"], r["run_idx"], r["reward"]) for r in rows] == [
-        ("alpha", 0, 0), ("alpha", 1, 1), ("beta", 0, 1), ("beta", 1, 1),
-    ]
-    for row, trial in zip(rows, "acbd", strict=True):
-        assert f"Finished {trial}" in row["response_text"]
+    assert {(r["problem_id"], r["run_idx"]) for r in rows} == {(c, 0) for c in "abcd"}
+    for row in rows:
+        assert f"Finished {row['problem_id']}" in row["response_text"]
+    assert len({r["analysis_task"] for r in rows}) == 1
+    dataset = Dataset(parquet_paths=[imported.parquet_path])
+    inventory = failed_task_inventory(dataset)
+    assert len(set(inventory["task_by_failed_item_id"].values())) == 1
+    selection = SimpleNamespace(reference_data=[imported.reference_data()],
+                                parquet_paths=[imported.parquet_path])
+    report = collect_evalrdl_efficiency(selection)
+    assert (report["n_items"], report["n_problems"], report["n_pass"]) == (4, 1, 1)
+    if variant == "same":
+        assert (report["best_of_label"], report["best_of_n"]) == ("best-of-4", 1)
+    else:
+        assert report["best_of_n"] is None
+        assert sorted((c["best_of_label"], c["best_of_n"]) for c in report["conditions"]) == [
+            ("best-of-2", 0), ("best-of-2", 1),
+        ]
 
 
 def test_harbor_shared_display_name_across_datasets_keeps_trial_keys(tmp_path):
@@ -324,6 +342,7 @@ def test_harbor_shared_display_name_across_datasets_keeps_trial_keys(tmp_path):
         path.write_text(json.dumps(result))
     rows = pq.read_table(import_local_run(run).parquet_path).to_pylist()
     assert {(r["problem_id"], r["run_idx"]) for r in rows} == {("trial", 0), ("other", 0)}
+    assert len({r["analysis_task"] for r in rows}) == 2
 
 
 def test_harbor_tool_results_labels_metadata_and_artifacts(tmp_path):

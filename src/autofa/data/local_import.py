@@ -33,8 +33,8 @@ from autofa.data.source_errors import SourceDataError
 from autofa.data.source_normalization import _validate_identities, normalize_events
 from autofa.data.source_request_references import attach_event_requests
 
-# Version 6 snapshots trusted inline/source-field artifacts into immutable local stores.
-IMPORT_VERSION = 7
+# Harbor datasets carry analysis groups separately from their trace lookup keys.
+IMPORT_VERSION = 8
 LIBRARY_REVISION = "f88df243c3d19a01b01305df0c3a512f71cb91d9"
 _METADATA = {"eval_metadata.json", "metadata.yaml", "run_config.yml", "results.yml"}
 
@@ -292,9 +292,18 @@ def import_local_run(
         write_tables(conversion, tables)
         grader_calls = _grader_index(rollouts, tree._files)
         # Text-heavy reader results are released before exporter/trace hydration begins.
+        groups = (_harbor_analysis_groups(conversion.provenance, tree._files)
+                  if result.reader == "harbor" else [])
         del conversion, rollouts
         compact = staged / ("dataset.parquet" if efficiency_only else "compact.parquet")
         AUTOFA.to_file(RunTables(tables, AUTOFA.reads), run, None, compact)
+        if groups:
+            enriched = staged / "grouped.parquet"
+            pl.scan_parquet(compact).join(
+                pl.DataFrame(groups).lazy(), on=["problem_id", "run_idx"], how="left",
+                validate="m:1", maintain_order="left",
+            ).sink_parquet(enriched)
+            enriched.replace(compact)
         if efficiency_only:
             counts = {"n_rows": pq.ParquetFile(compact).metadata.num_rows}
         else:
@@ -346,6 +355,38 @@ def import_local_run(
     finally:
         if staged.exists():
             shutil.rmtree(staged)
+
+
+def _harbor_analysis_groups(provenance, files):
+    """Use the reader's exact source receipt for each trial, including its storage key."""
+    rows = []
+    for record in provenance:
+        if record["question"] != "rollout.task" or record["input"] != "harbor_trial":
+            continue
+        try:
+            receipt = json.loads(files[record["path"]].read_bytes())
+        except (ValueError, UnicodeError):
+            continue  # The reader already recorded the malformed input.
+        name = receipt.get("task_name") if isinstance(receipt, dict) else None
+        if not name:
+            continue
+        config = receipt.get("config") or {}
+        task = receipt.get("task_checksum") or (
+            receipt.get("task_id"), receipt.get("source"), config.get("task"),
+        )
+        # Retain experimental settings (including time limits, verifier and instructions).
+        # Trial bookkeeping and the separately identified task can vary across repeats.
+        settings = {k: v for k, v in config.items()
+                    if k not in {"trial_name", "trials_dir", "job_id", "task"}}
+        agent = receipt.get("agent_info") or {}
+        model = (agent.get("model_info") or {}).get("name") or (
+            config.get("agent") or {}).get("model_name")
+        rows.append({
+            "problem_id": record["task_id"], "run_idx": record["repeat"],
+            "analysis_task": _hash((name, task)),
+            "analysis_condition": _hash((agent, settings)), "analysis_model": model or "Unknown",
+        })
+    return rows
 
 
 def _metadata_fallback(run, root, *, model_id, benchmark):

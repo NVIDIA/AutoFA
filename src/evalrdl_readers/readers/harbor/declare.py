@@ -36,7 +36,6 @@ from .decoders import CTRF, RCA_REPORT, REWARD_V46, REWARD_V47, SCALEAI_OUT
 from .landmarks import JOB, OWN_CONFIG, TRIAL
 from .translate import (
     job_config,
-    job_repeats,
     job_result,
     trial_agent_result,
     trial_agent_store,
@@ -710,13 +709,4 @@ READER = Reader(landmarks=(JOB, TRIAL), **_DECLARED)
 #: Harbor as a run of its own, as dispatch offers it: also needs the job's own config, so a folder
 #: that only holds a `job.log` or another producer's `config.json` is not claimed. `READER` is the
 #: one a host mounts, where the host has already said the folder is a harbor job.
-JOB_REPEATS = Input(
-    name="harbor_job_repeats", via=job_repeats,
-    reads=[At(JOB, "*/result.json"), At(JOB, "*/lock.json")],
-    answers={"rollout.repeat": Card.ANY(because="only repeated trials of one named task and policy receive ordinals")},
-)
-STANDALONE = Reader(landmarks=(JOB, TRIAL, OWN_CONFIG), **{
-    **_DECLARED,
-    "inputs": (("harbor", TRIAL_INPUTS + (JOB_RESULT, JOB_CONFIG, JOB_REPEATS)),),
-    "questions": (*_DECLARED["questions"], Q.ROLLOUT_REPEAT),
-})
+STANDALONE = Reader(landmarks=(JOB, TRIAL, OWN_CONFIG), **_DECLARED)
