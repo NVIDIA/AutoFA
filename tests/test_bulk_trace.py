@@ -861,3 +861,545 @@ def test_shared_attachment_never_combines_request_lanes_or_mutates_rows():
         attach_event_requests([requests[0], requests[0]], events, keys)
     with pytest.raises(SourceDataError, match="Orphan model request"):
         attach_event_requests([{**requests[0], "lane": "missing"}], events, keys)
+
+
+def test_trace_archives_bisects_503_oom_batch_and_preserves_prior_batches(tmp_path, monkeypatch):
+    monkeypatch.setattr("autofa.data.bulk_trace.SELECTION_BATCH_SIZE", 4)
+    original = tmp_path / "compact.parquet"
+    records = many_compact_records(original, 8)
+
+    class OomSecondBatchApi(Api):
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            self.downloads.append((run_id, rollouts))
+            assert rollouts is not None
+            # Second batch (tasks 4..7) OOMs whenever more than 2 rollouts are requested at once.
+            if any(task >= "task-4" for task, _ in rollouts) and len(rollouts) > 2:
+                raise DataApiError(
+                    "building the trace export ran out of memory; "
+                    "export it rollout by rollout instead",
+                    status=503,
+                )
+            # Bypass duplicate append in super() by writing directly via super() and popping dupe.
+            super().download_trace_export(run_id, dest, rollouts=rollouts, **kwargs)
+            self.downloads.pop()
+            return dest
+
+    api = OomSecondBatchApi(records)
+    activities = []
+    result = materialize_source_traces(
+        original,
+        api=api,
+        run_id="run",
+        catalog={"run_id": "run", "n_rollouts": 100},
+        activity=activities.append,
+    )
+    assert pq.ParquetFile(result).metadata.num_rows == 8
+    # Batch 0 (4 rollouts) succeeded once; batch 1 (4) failed 503 and split cleanly into 2 + 2.
+    assert [len(selected) for _, selected in api.downloads] == [4, 4, 2, 2]
+    assert any("splitting into smaller batches (2 + 2)" in msg for msg in activities)
+    manifest = json.loads((result.parent / "manifest.json").read_text())
+    assert [len(exp["rollouts"]) for exp in manifest["trace_exports"]] == [4, 2, 2]
+
+
+def test_trace_archives_bisects_whole_run_503_oom(tmp_path):
+    original = tmp_path / "compact.parquet"
+    records = many_compact_records(original, 4)
+
+    class OomWholeRunApi(Api):
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            if rollouts is None or len(rollouts) > 1:
+                self.downloads.append((run_id, rollouts))
+                raise DataApiError("ran out of memory", status=503)
+            return super().download_trace_export(run_id, dest, rollouts=rollouts, **kwargs)
+
+    api = OomWholeRunApi(records)
+    result = materialize_source_traces(
+        original, api=api, run_id="run", catalog={"run_id": "run", "n_rollouts": 4},
+    )
+    assert pq.ParquetFile(result).metadata.num_rows == 4
+    # Whole run (None) -> 2 + 2 -> 1 + 1 + 1 + 1.
+    assert api.downloads[0] == ("run", None)
+    assert sum(1 for _, sel in api.downloads if sel is not None and len(sel) == 1) == 4
+
+
+def test_trace_archives_bisects_and_retries_truncated_bad_zip(tmp_path):
+    from autofa.data.bulk_trace import TraceArchives
+
+    # Part A: Multi-rollout batch returning truncated non-ZIP bisects and succeeds.
+    records = [record(task=f"task-{i}") for i in range(4)]
+    for item in records:
+        item["events"] = [item["events"][0], item["events"][-1]]
+        item["calls"] = []
+        item["metadata"].update(n_events=2, n_tool_calls=0)
+
+    class TruncatedLargeZipApi(Api):
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            if rollouts is not None and len(rollouts) > 2:
+                self.downloads.append((run_id, rollouts))
+                dest.write_bytes(b"truncated stream")
+                return dest
+            return super().download_trace_export(run_id, dest, rollouts=rollouts, **kwargs)
+
+    api_a = TruncatedLargeZipApi(records)
+    sleeps_a = []
+    with TraceArchives(
+        tmp_path / "bisect",
+        api=api_a,
+        run_id="run",
+        identities=[(f"task-{i}", 0) for i in range(4)],
+        whole_run=False,
+        sleep=sleeps_a.append,
+    ) as archives:
+        for i in range(4):
+            raw = archives.rollout(f"task-{i}", 0, lane="")
+            assert raw["metadata"]["task_id"] == f"task-{i}"
+    assert [len(sel) for _, sel in api_a.downloads] == [4, 2, 2]
+    assert sleeps_a == []
+
+    # Part B: Single-rollout batch returning transient BadZipFile retries with backoff and succeeds.
+    class FlakySingleZipApi(Api):
+        remaining_failures = 2
+
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            if self.remaining_failures > 0:
+                self.remaining_failures -= 1
+                self.downloads.append((run_id, rollouts))
+                dest.write_bytes(b"not a zip yet")
+                return dest
+            return super().download_trace_export(run_id, dest, rollouts=rollouts, **kwargs)
+
+    api_b = FlakySingleZipApi(records[:1])
+    sleeps_b = []
+    with TraceArchives(
+        tmp_path / "single-retry",
+        api=api_b,
+        run_id="run",
+        identities=[("task-0", 0)],
+        whole_run=False,
+        corrupt_zip_retries=2,
+        sleep=sleeps_b.append,
+    ) as archives:
+        raw = archives.rollout("task-0", 0, lane="")
+        assert raw["metadata"]["task_id"] == "task-0"
+    assert len(api_b.downloads) == 3
+    assert sleeps_b == [2.0, 4.0]
+
+
+def test_trace_archives_propagates_permanent_single_rollout_and_semantic_failures(tmp_path):
+    from autofa.data.bulk_trace import InvalidTraceArchive, TraceArchives
+
+    records = [record(task=f"task-{i}") for i in range(2)]
+    for item in records:
+        item["events"] = [item["events"][0], item["events"][-1]]
+        item["calls"] = []
+        item["metadata"].update(n_events=2, n_tool_calls=0)
+
+    # Permanent BadZipFile on every attempt exhausts bisection and size-1 retries, then raises.
+    class AlwaysBadZipApi(Api):
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            self.downloads.append((run_id, rollouts))
+            dest.write_bytes(b"permanently broken")
+            return dest
+
+    api_bad = AlwaysBadZipApi(records)
+    sleeps = []
+    with TraceArchives(
+        tmp_path / "perm-bad-zip",
+        api=api_bad,
+        run_id="run",
+        identities=[("task-0", 0), ("task-1", 0)],
+        whole_run=False,
+        corrupt_zip_retries=2,
+        sleep=sleeps.append,
+    ) as archives:
+        with pytest.raises(InvalidTraceArchive, match="not a zip file"):
+            archives.rollout("task-0", 0, lane="")
+    # 1 attempt at size 2 -> splits -> 3 attempts (initial + 2 retries) at size 1.
+    assert [len(sel) for _, sel in api_bad.downloads] == [2, 1, 1, 1]
+    assert sleeps == [2.0, 4.0]
+
+    # Permanent 503 on size 1 propagates after bisecting size 2 -> size 1.
+    class Always503Api(Api):
+        def download_trace_export(self, run_id, dest, *, rollouts=None, **kwargs):
+            self.downloads.append((run_id, rollouts))
+            raise DataApiError("persistent oom", status=503)
+
+    api_503 = Always503Api(records)
+    with TraceArchives(
+        tmp_path / "perm-503",
+        api=api_503,
+        run_id="run",
+        identities=[("task-0", 0), ("task-1", 0)],
+        whole_run=False,
+        sleep=lambda _: None,
+    ) as archives:
+        with pytest.raises(DataApiError, match="persistent oom"):
+            archives.rollout("task-0", 0, lane="")
+    assert [len(sel) for _, sel in api_503.downloads] == [2, 1]
+
+    # Semantic manifest corruption must NOT bisect or retry.
+    def wrong_run(tables, manifest):
+        tables["events"][0]["run_id"] = "other-run"
+
+    api_sem = Api(records, mutate=wrong_run)
+    with TraceArchives(
+        tmp_path / "semantic",
+        api=api_sem,
+        run_id="run",
+        identities=[("task-0", 0), ("task-1", 0)],
+        whole_run=False,
+        sleep=lambda _: None,
+    ) as archives:
+        with pytest.raises(InvalidTraceArchive):
+            archives.rollout("task-0", 0, lane="")
+    assert [len(sel) for _, sel in api_sem.downloads] == [2]
+
+
+def test_materialize_source_traces_prefetches_batch_raw_records_concurrently(tmp_path):
+    import threading
+
+    lines = [
+        json.dumps(
+            {
+                "instance_config": {"problem_info": {"instance_id": f"task-{i}"}},
+                "ng_trajectory": {
+                    "model_calls": [
+                        {"request": {"messages": [{"role": "user", "content": f"solve {i}"}]}}
+                    ]
+                },
+            }
+        ).encode()
+        + b"\n"
+        for i in range(4)
+    ]
+    raw_bytes = b"".join(lines)
+    offsets = [sum(len(line) for line in lines[:i]) for i in range(len(lines))]
+
+    original = tmp_path / "compact.parquet"
+    records = many_compact_records(original, 4)
+    for i, item in enumerate(records):
+        item["metadata"]["record_schema"] = "responses-api"
+        item["metadata"]["raw_record_ref"] = f"artifacts/rollouts.jsonl:{offsets[i]}"
+
+    barrier = threading.Barrier(4, timeout=5.0)
+    slice_calls = []
+    lock = threading.Lock()
+
+    class PrefetchApi(Api):
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            with lock:
+                slice_calls.append((path, dict(query)))
+            barrier.wait()
+            start = query["offset"]
+            chunk = raw_bytes[start:start + query["length"]]
+            return {
+                "text": chunk.decode(),
+                "length": len(chunk),
+                "size": len(raw_bytes),
+                "eof": start + len(chunk) == len(raw_bytes),
+            }
+
+    api = PrefetchApi(records)
+    result = materialize_source_traces(
+        original, api=api, run_id="run", catalog={"run_id": "run", "n_rollouts": 100},
+    )
+    rows = pq.read_table(result).to_pylist()
+    assert len(rows) == 4
+    assert len(slice_calls) == 4
+    for i, row in enumerate(rows):
+        assert f"solve {i}" in row["prompt_text"]
+
+
+def test_real_data_api_client_truncated_zip_splits_and_retries(tmp_path, monkeypatch):
+    import urllib.parse
+    import urllib.request
+
+    from autofa.data.bulk_trace import TraceArchives
+
+    from support.traces import write_trace_archive
+
+    records = [record(task=f"task-{i}") for i in range(2)]
+    for item in records:
+        item["events"] = [item["events"][0], item["events"][-1]]
+        item["calls"] = []
+        item["metadata"].update(n_events=2, n_tool_calls=0)
+
+    def zip_bytes_for(selected_tasks: list[str]) -> bytes:
+        subset = [r for r in records if r["metadata"]["task_id"] in selected_tasks]
+        tmp_zip = tmp_path / f"fixture-{'_'.join(selected_tasks)}.zip"
+        write_trace_archive(tmp_zip, subset, run_id="run")
+        return tmp_zip.read_bytes()
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._buf = io.BytesIO(body)
+            self.headers = {}
+
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    # Part A: 2-rollout request returns truncated non-ZIP -> DataApiClient raises DataApiError
+    # with BadZipFile cause -> TraceArchives bisects into 1 + 1 and succeeds.
+    seen_rollouts_a: list[list[str]] = []
+
+    def urlopen_a(req, timeout=None):
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+        rollouts = qs.get("rollout", [])
+        seen_rollouts_a.append(rollouts)
+        if len(rollouts) > 1:
+            return FakeResponse(b"truncated HTTP 200 body")
+        tasks = [r.rsplit(":", 1)[0] for r in rollouts]
+        return FakeResponse(zip_bytes_for(tasks))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen_a)
+    client_a = DataApiClient("https://api.example.test", max_attempts=3)
+    sleeps_a: list[float] = []
+    with TraceArchives(
+        tmp_path / "real-trunc-split",
+        api=client_a,
+        run_id="run",
+        identities=[("task-0", 0), ("task-1", 0)],
+        whole_run=False,
+        sleep=sleeps_a.append,
+    ) as archives:
+        assert archives.rollout("task-0", 0, lane="")["metadata"]["task_id"] == "task-0"
+        assert archives.rollout("task-1", 0, lane="")["metadata"]["task_id"] == "task-1"
+    assert [len(r) for r in seen_rollouts_a] == [2, 1, 1]
+    assert sleeps_a == []
+
+    # Part B: 1-rollout request returns truncated non-ZIP twice, then valid ZIP -> retries cleanly.
+    seen_rollouts_b: list[list[str]] = []
+    remaining_bad = [2]
+
+    def urlopen_b(req, timeout=None):
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+        rollouts = qs.get("rollout", [])
+        seen_rollouts_b.append(rollouts)
+        if remaining_bad[0] > 0:
+            remaining_bad[0] -= 1
+            return FakeResponse(b"truncated HTTP 200 body")
+        tasks = [r.rsplit(":", 1)[0] for r in rollouts]
+        return FakeResponse(zip_bytes_for(tasks))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen_b)
+    client_b = DataApiClient("https://api.example.test", max_attempts=3)
+    sleeps_b: list[float] = []
+    with TraceArchives(
+        tmp_path / "real-trunc-retry",
+        api=client_b,
+        run_id="run",
+        identities=[("task-0", 0)],
+        whole_run=False,
+        corrupt_zip_retries=2,
+        sleep=sleeps_b.append,
+    ) as archives:
+        assert archives.rollout("task-0", 0, lane="")["metadata"]["task_id"] == "task-0"
+    assert len(seen_rollouts_b) == 3
+    assert sleeps_b == [2.0, 4.0]
+
+
+def test_real_data_api_client_503_skips_client_retries_while_splittable(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from autofa.data.bulk_trace import TraceArchives
+
+    from support.traces import write_trace_archive
+
+    records = [record(task=f"task-{i}") for i in range(4)]
+    for item in records:
+        item["events"] = [item["events"][0], item["events"][-1]]
+        item["calls"] = []
+        item["metadata"].update(n_events=2, n_tool_calls=0)
+
+    def zip_bytes_for(selected_tasks: list[str]) -> bytes:
+        subset = [r for r in records if r["metadata"]["task_id"] in selected_tasks]
+        tmp_zip = tmp_path / f"fixture503-{'_'.join(selected_tasks)}.zip"
+        write_trace_archive(tmp_zip, subset, run_id="run")
+        return tmp_zip.read_bytes()
+
+    class FakeResponse:
+        def __init__(self, body: bytes):
+            self._buf = io.BytesIO(body)
+            self.headers = {}
+
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def http_503(url: str):
+        return urllib.error.HTTPError(
+            url, 503, "Service Unavailable", {}, io.BytesIO(b'{"error":"ran out of memory"}'),
+        )
+
+    # Part A: Splittable 4-rollout batch returning 503 for any len > 1 sends only 1 HTTP request
+    # per split level (zero client 503 retries / zero backoff sleeps).
+    client_sleeps_a: list[float] = []
+    seen_a: list[int] = []
+
+    def urlopen_a(req, timeout=None):
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+        rollouts = qs.get("rollout", [])
+        seen_a.append(len(rollouts))
+        if len(rollouts) > 1:
+            raise http_503(req.full_url)
+        tasks = [r.rsplit(":", 1)[0] for r in rollouts]
+        return FakeResponse(zip_bytes_for(tasks))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen_a)
+    monkeypatch.setattr("autofa.data.remote_api.time.sleep", client_sleeps_a.append)
+    client_a = DataApiClient("https://api.example.test", max_attempts=6)
+    with TraceArchives(
+        tmp_path / "real-503-split",
+        api=client_a,
+        run_id="run",
+        identities=[(f"task-{i}", 0) for i in range(4)],
+        whole_run=False,
+    ) as archives:
+        for i in range(4):
+            assert archives.rollout(f"task-{i}", 0, lane="")["metadata"]["task_id"] == f"task-{i}"
+    # 4 (1x) -> 2 (1x) -> 1, 1 -> 2 (1x) -> 1, 1: exactly 7 requests, zero client retry sleeps!
+    assert seen_a == [4, 2, 1, 1, 2, 1, 1]
+    assert client_sleeps_a == []
+
+    # Part B: Singleton (non-splittable) batch still uses DataApiClient's 503 retries.
+    client_sleeps_b: list[float] = []
+    seen_b: list[int] = []
+    remaining_503 = [2]
+
+    def urlopen_b(req, timeout=None):
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+        rollouts = qs.get("rollout", [])
+        seen_b.append(len(rollouts))
+        if remaining_503[0] > 0:
+            remaining_503[0] -= 1
+            raise http_503(req.full_url)
+        tasks = [r.rsplit(":", 1)[0] for r in rollouts]
+        return FakeResponse(zip_bytes_for(tasks))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen_b)
+    monkeypatch.setattr("autofa.data.remote_api.time.sleep", client_sleeps_b.append)
+    client_b = DataApiClient("https://api.example.test", max_attempts=3)
+    with TraceArchives(
+        tmp_path / "real-503-singleton",
+        api=client_b,
+        run_id="run",
+        identities=[("task-0", 0)],
+        whole_run=False,
+    ) as archives:
+        assert archives.rollout("task-0", 0, lane="")["metadata"]["task_id"] == "task-0"
+    assert seen_b == [1, 1, 1]
+    assert len(client_sleeps_b) == 2
+
+
+def test_materialize_source_traces_near_full_subset_caches_complete_raw_file(tmp_path, monkeypatch):
+    """A large near-full subset (>= 32 rollouts and >= 50%) caches the complete raw file once."""
+    import urllib.request
+
+    def _run_case(case_dir, n_selected: int, n_total: int):
+        lines = [
+            json.dumps(
+                {
+                    "instance_config": {"problem_info": {"instance_id": f"task-{i}"}},
+                    "ng_trajectory": {
+                        "model_calls": [
+                            {"request": {"messages": [{"role": "user", "content": f"solve {i}"}]}}
+                        ]
+                    },
+                }
+            ).encode()
+            + b"\n"
+            for i in range(n_selected)
+        ]
+        raw_bytes = b"".join(lines)
+        offsets = [sum(len(line) for line in lines[:i]) for i in range(len(lines))]
+
+        case_dir.mkdir(parents=True, exist_ok=True)
+        original = case_dir / "compact.parquet"
+        records = many_compact_records(original, n_selected)
+        for i, item in enumerate(records):
+            item["metadata"]["record_schema"] = "responses-api"
+            item["metadata"]["raw_record_ref"] = f"artifacts/rollouts.jsonl:{offsets[i]}"
+
+        slice_calls = []
+        file_downloads = []
+
+        class FakeBody:
+            def __init__(self, payload: bytes):
+                self._buf = io.BytesIO(payload)
+
+            def read(self, size: int = -1) -> bytes:
+                return self._buf.read(size)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(url, timeout=None):
+            file_downloads.append(url)
+            return FakeBody(raw_bytes)
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+        class NearFullApi(Api):
+            max_attempts = 1
+            timeout = 5.0
+
+            def _url(self, path, query=None):
+                return f"{self.base_url}{path}"
+
+            def _request_with_retries(self, fn, *, label="", on_retry=None, redact_errors=False):
+                return fn()
+
+            def _get_json(self, path, query, *, on_retry=None):
+                if path.endswith("/raw/locate"):
+                    raise DataApiError("not located", status=404)
+                slice_calls.append((path, dict(query)))
+                start = query["offset"]
+                length = query["length"]
+                chunk = raw_bytes[start : start + length]
+                return {
+                    "text": chunk.decode(),
+                    "length": len(chunk),
+                    "size": len(raw_bytes),
+                    "eof": start + len(chunk) == len(raw_bytes),
+                }
+
+        api = NearFullApi(records)
+        result = materialize_source_traces(
+            original, api=api, run_id="run", catalog={"run_id": "run", "n_rollouts": n_total},
+        )
+        rows = pq.read_table(result).to_pylist()
+        return rows, file_downloads, slice_calls
+
+    # 32 of 33 rollouts (>= 32 and >= 50%) triggers complete raw file caching once.
+    rows_large, downloads_large, slices_large = _run_case(tmp_path / "large", 32, 33)
+    assert len(rows_large) == 32
+    for i, row in enumerate(rows_large):
+        assert f"solve {i}" in row["prompt_text"]
+    assert len(downloads_large) == 1
+    assert [q["length"] for _, q in slices_large] == [0]
+
+    # 4 of 5 rollouts (>= 50% but < 32 rollouts) stays on per-record slices with no full download.
+    rows_small, downloads_small, slices_small = _run_case(tmp_path / "small", 4, 5)
+    assert len(rows_small) == 4
+    for i, row in enumerate(rows_small):
+        assert f"solve {i}" in row["prompt_text"]
+    assert downloads_small == []
+    assert len(slices_small) == 4

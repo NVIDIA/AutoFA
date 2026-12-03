@@ -805,6 +805,10 @@ def test_actual_truncated_chunked_response_is_retried(tmp_path, monkeypatch):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if "/locate?" in self.path:
+                self.send_response(404)
+                self.end_headers()
+                return
             if "/slice?" in self.path:
                 body = json.dumps({"size": len(payload)}).encode()
                 self.send_response(200)
@@ -1108,3 +1112,607 @@ def test_only_explicit_literal_response_provenance_changes_precedence():
     assert parsed_input(item)["messages"][0]["content"] == "Trace request"
     item["input_parse"]["response_is_literal"] = True
     assert parsed_input(item)["messages"] == request["messages"]
+
+
+
+def test_prefetch_source_records_fetches_concurrently_caches_atomically_and_reports_progress(
+    tmp_path,
+):
+    import threading
+
+    from autofa.data.source_inputs import prefetch_source_records
+
+    lines = [
+        json.dumps({"task_id": f"task-{i}", "prompt": f"prompt-{i}"}).encode() + b"\n"
+        for i in range(4)
+    ]
+    raw = b"".join(lines)
+    offsets = [sum(len(line) for line in lines[:i]) for i in range(len(lines))]
+    refs = [f"source.jsonl:{offset}" for offset in offsets]
+
+    barrier = threading.Barrier(3, timeout=5.0)
+    calls = []
+    lock = threading.Lock()
+
+    class ConcurrentSliceApi:
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            with lock:
+                calls.append((path, dict(query)))
+            if query["offset"] in offsets[:3]:
+                barrier.wait()
+            start = query["offset"]
+            chunk = raw[start:start + query["length"]]
+            return {
+                "text": chunk.decode(),
+                "length": len(chunk),
+                "size": len(raw),
+                "eof": start + len(chunk) == len(raw),
+            }
+
+    cache_root = tmp_path / "cache"
+    files = {}
+    activities = []
+    progress_updates = []
+    prefetch_source_records(
+        [refs[0], refs[1], refs[2], refs[3], refs[0], "invalid-ref", "other.txt:0"],
+        api=ConcurrentSliceApi(),
+        run_id="run",
+        root=cache_root,
+        source_files=files,
+        max_workers=4,
+        progress=lambda done, total: progress_updates.append((done, total)),
+        activity=activities.append,
+    )
+
+    assert set(files) == set(refs)
+    for ref, expected in zip(refs, lines, strict=True):
+        assert files[ref].read_bytes() == expected
+        assert files[ref].with_suffix(".sha256").is_file()
+    assert not list(cache_root.glob("*.partial"))
+    assert len(calls) == 4
+    assert any("4 selected raw records" in msg for msg in activities)
+    # Progress moves monotonically upward during prefetch and ends at total bytes fetched.
+    assert progress_updates
+    done_values = [done for done, _ in progress_updates]
+    assert done_values == sorted(done_values)
+    assert done_values[-1] == len(raw)
+
+    # Re-invoking with already-populated source_files or whole-file entry performs no fetches.
+    no_fetch_calls = []
+
+    class NoFetchApi:
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            no_fetch_calls.append((path, query))
+            raise AssertionError("Should not fetch cached records")
+
+    prefetch_source_records(
+        refs, api=NoFetchApi(), run_id="run", root=cache_root, source_files=files,
+    )
+    whole_files = {"source.jsonl": tmp_path / "whole.jsonl"}
+    prefetch_source_records(
+        refs, api=NoFetchApi(), run_id="run", root=cache_root, source_files=whole_files,
+    )
+    assert not no_fetch_calls
+
+
+@pytest.mark.parametrize("max_workers", [1, 2])
+def test_prefetch_source_records_adds_run_and_source_context_and_preserves_cache(
+    tmp_path, max_workers,
+):
+    import threading
+
+    from autofa.data.source_inputs import prefetch_source_records
+
+    payload = json.dumps(raw_record()).encode() + b"\n"
+    first_done = threading.Event()
+
+    class FailingSliceApi:
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            if query["offset"] == 100:
+                first_done.wait(timeout=5.0)
+                raise DataApiError("slice failed", status=502)
+            return {
+                "text": payload.decode(), "length": len(payload),
+                "size": len(payload), "eof": True,
+            }
+
+    class TrackingFiles(dict):
+        def __setitem__(self, key, value):
+            super().__setitem__(key, value)
+            if key == "source.jsonl:0":
+                first_done.set()
+
+    cache_root = tmp_path / "cache"
+    files = TrackingFiles()
+    with pytest.raises(
+        DataApiError, match=r"slice failed.*run=run-42.*source=source\.jsonl:100",
+    ) as caught:
+        prefetch_source_records(
+            ["source.jsonl:0", "source.jsonl:100"],
+            api=FailingSliceApi(),
+            run_id="run-42",
+            root=cache_root,
+            source_files=files,
+            max_workers=max_workers,
+        )
+    assert caught.value.status == 502
+    assert isinstance(caught.value.__cause__, DataApiError)
+    assert "source.jsonl:0" in files and files["source.jsonl:0"].read_bytes() == payload
+    assert not list(cache_root.glob("*.partial"))
+
+
+def test_prefetch_source_records_does_not_wait_on_blocked_sibling_on_failure(tmp_path):
+    import threading
+
+    from autofa.data.source_inputs import prefetch_source_records
+
+    release = threading.Event()
+    entered = threading.Event()
+    sibling_returned = threading.Event()
+
+    class HangingAndFailingApi:
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            if query["offset"] == 0:
+                entered.set()
+                release.wait(timeout=30.0)
+                sibling_returned.set()
+                payload = json.dumps(raw_record()).encode() + b"\n"
+                return {
+                    "text": payload.decode(), "length": len(payload),
+                    "size": len(payload), "eof": True,
+                }
+            assert entered.wait(timeout=10.0)
+            raise DataApiError("immediate failure", status=500)
+
+    try:
+        with pytest.raises(DataApiError, match="immediate failure"):
+            prefetch_source_records(
+                ["source.jsonl:0", "source.jsonl:100"],
+                api=HangingAndFailingApi(),
+                run_id="run-hang",
+                root=tmp_path / "cache",
+                source_files={},
+                max_workers=2,
+            )
+        assert entered.is_set()
+        assert not sibling_returned.is_set()
+    finally:
+        release.set()
+
+
+def test_source_record_path_adds_run_and_source_context_on_fetch_failure(tmp_path):
+    from autofa.data.source_inputs import _source_record_path
+
+    class FailingApi:
+        max_attempts = 1
+
+        def _get_json(self, path, query, *, on_retry=None):
+            raise DataApiError("slice mismatch", status=500)
+
+    with pytest.raises(
+        DataApiError, match=r"slice mismatch.*run=run-7.*source=source\.jsonl:12",
+    ) as caught:
+        _source_record_path(FailingApi(), "run-7", "source.jsonl", 12, tmp_path / "cache", {})
+    assert caught.value.status == 500
+    assert isinstance(caught.value.__cause__, DataApiError)
+
+
+def test_source_file_uses_raw_locate_parallel_zstd(tmp_path):
+    """Whole-run download uses /raw/locate + parallel S3 range reads + zstd decompression."""
+    import zstandard
+
+    part0 = b'{"a": 1}\n' * 500
+    part1 = b'{"b": 2}\n' * 500
+    full = part0 + part1
+    cctx = zstandard.ZstdCompressor()
+    prefix0 = b"TARHDR" * 10
+    frame0 = cctx.compress(prefix0 + part0)
+    frame1 = cctx.compress(part1 + b"TRAILER")
+    blob = b"PAD" + frame0 + frame1
+    expected_sha = hashlib.sha256(full).hexdigest()
+    range_calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "/raw/locate?" in self.path:
+                port = self.server.server_port
+                body = json.dumps({
+                    "version": 1,
+                    "path": "artifacts/rollouts.jsonl",
+                    "size": len(full),
+                    "sha256": expected_sha,
+                    "source": {
+                        "url": f"http://127.0.0.1:{port}/s3-object",
+                        "format": "tar-zstd-frames-v1",
+                    },
+                    "pieces": [
+                        {
+                            "offset": 3, "length": len(frame0),
+                            "skip": len(prefix0), "take": len(part0),
+                        },
+                        {
+                            "offset": 3 + len(frame0), "length": len(frame1),
+                            "skip": 0, "take": len(part1),
+                        },
+                    ],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/s3-object":
+                rng = self.headers.get("Range", "")
+                range_calls.append(rng)
+                s_start, s_end = rng.removeprefix("bytes=").split("-")
+                chunk = blob[int(s_start) : int(s_end) + 1]
+                self.send_response(206)
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api = DataApiClient(f"http://127.0.0.1:{server.server_port}")
+        dest = _source_file(api, "run1", "artifacts/rollouts.jsonl", tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert dest.read_bytes() == full
+    assert dest.with_suffix(".sha256").read_text() == expected_sha
+    # Contiguous pieces were coalesced into a single S3 Range request
+    assert len(range_calls) == 1
+
+
+def test_source_file_decodes_multi_frame_and_streaming_zstd(tmp_path):
+    """Located zstd pieces decode both multi-frame payloads and streaming frames without size."""
+    import zstandard
+
+    part0_a = b'{"a": 1}\n' * 200
+    part0_b = b'{"a": 2}\n' * 200
+    part1 = b'{"b": 3}\n' * 300
+    full = part0_a + part0_b + part1
+    cctx = zstandard.ZstdCompressor()
+    prefix0 = b"TARHDR" * 8
+    # Multi-frame piece: two back-to-back zstd frames in a single located piece.
+    multi_frame = cctx.compress(prefix0 + part0_a) + cctx.compress(part0_b)
+    # Streaming frame with no content size header.
+    stream_buf = io.BytesIO()
+    with cctx.stream_writer(stream_buf, closefd=False) as writer:
+        writer.write(part1 + b"TRAILER")
+    stream_frame = stream_buf.getvalue()
+    blob = multi_frame + stream_frame
+    expected_sha = hashlib.sha256(full).hexdigest()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "/raw/locate?" in self.path:
+                port = self.server.server_port
+                body = json.dumps({
+                    "version": 1,
+                    "path": "artifacts/rollouts.jsonl",
+                    "size": len(full),
+                    "sha256": expected_sha,
+                    "source": {
+                        "url": f"http://127.0.0.1:{port}/s3-object",
+                        "format": "tar-zstd-frames-v1",
+                    },
+                    "pieces": [
+                        {
+                            "offset": 0, "length": len(multi_frame),
+                            "skip": len(prefix0), "take": len(part0_a) + len(part0_b),
+                        },
+                        {
+                            "offset": len(multi_frame), "length": len(stream_frame),
+                            "skip": 0, "take": len(part1),
+                        },
+                    ],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/s3-object":
+                rng = self.headers.get("Range", "")
+                s_start, s_end = rng.removeprefix("bytes=").split("-")
+                chunk = blob[int(s_start) : int(s_end) + 1]
+                self.send_response(206)
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api = DataApiClient(f"http://127.0.0.1:{server.server_port}")
+        dest = _source_file(api, "run-multi", "artifacts/rollouts.jsonl", tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert dest.read_bytes() == full
+    assert dest.with_suffix(".sha256").read_text() == expected_sha
+
+
+def test_source_file_falls_back_when_raw_locate_returns_503(tmp_path):
+    """A 503 from /raw/locate falls back cleanly to /raw/slice size probe + /raw/file."""
+    payload = b'{"ok": true}\n' * 100
+    seen_paths: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen_paths.append(self.path.split("?")[0])
+            if "/raw/locate" in self.path:
+                self.send_response(503)
+                self.end_headers()
+                return
+            if "/raw/slice" in self.path:
+                body = json.dumps({
+                    "text": "", "length": 0, "size": len(payload), "eof": False,
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if "/raw/file" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api = DataApiClient(f"http://127.0.0.1:{server.server_port}", max_attempts=1)
+        dest = _source_file(api, "run-503", "artifacts/rollouts.jsonl", tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert dest.read_bytes() == payload
+    assert any(p.endswith("/raw/locate") for p in seen_paths)
+    assert any(p.endswith("/raw/slice") for p in seen_paths)
+    assert any(p.endswith("/raw/file") for p in seen_paths)
+
+
+def test_source_file_falls_back_on_malformed_locate_plan(tmp_path):
+    """Malformed /raw/locate piece metadata falls back to /raw/file instead of raising."""
+    payload = b'{"fallback": 1}\n' * 50
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "/raw/locate" in self.path:
+                port = self.server.server_port
+                body = json.dumps({
+                    "version": 1,
+                    "path": "artifacts/rollouts.jsonl",
+                    "size": len(payload),
+                    "source": {
+                        "url": f"http://127.0.0.1:{port}/s3-object",
+                        "format": "tar-zstd-frames-v1",
+                    },
+                    "pieces": [{}],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if "/raw/slice" in self.path:
+                body = json.dumps({
+                    "text": "", "length": 0, "size": len(payload), "eof": False,
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if "/raw/file" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api = DataApiClient(f"http://127.0.0.1:{server.server_port}", max_attempts=1)
+        dest = _source_file(api, "run-badplan", "artifacts/rollouts.jsonl", tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert dest.read_bytes() == payload
+
+
+def test_presigned_locate_url_requires_https_and_blocks_downgrade_redirect():
+    """Presigned range URLs reject plain HTTP (except loopback test servers) and HTTP redirects."""
+    import urllib.error
+    import urllib.request
+
+    from autofa.data.source_inputs import (
+        _fetch_s3_range,
+        _StrictSchemeRedirectHandler,
+        _try_locate_raw_file,
+    )
+
+    class HttpsApi:
+        base_url = "https://runs.example.test"
+
+        def _get_json(self, path, query):
+            return {
+                "size": 10,
+                "source": {"url": "http://s3.example.test/obj?sig=secret", "format": "file"},
+                "pieces": [{"offset": 0, "length": 10, "skip": 0, "take": 10}],
+            }
+
+    assert _try_locate_raw_file(HttpsApi(), "run-1", "artifacts/rollouts.jsonl") is None
+
+    with pytest.raises(DataApiError, match="non-HTTPS"):
+        _fetch_s3_range("http://s3.example.test/obj?sig=secret", 0, 10, timeout=1.0)
+
+    handler = _StrictSchemeRedirectHandler(allow_loopback_http=False)
+    req = urllib.request.Request("https://s3.example.test/obj?sig=secret")
+    with pytest.raises(urllib.error.URLError, match="non-HTTPS redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://s3.example.test/downgrade")
+
+
+def test_source_file_refreshes_expired_presigned_url_on_403(tmp_path):
+    """HTTP 403 on an expired presigned range URL refreshes /raw/locate and succeeds."""
+    import zstandard
+
+    payload = b'{"refreshed": true}\n' * 100
+    frame = zstandard.ZstdCompressor().compress(payload)
+    expected_sha = hashlib.sha256(payload).hexdigest()
+    locate_calls = 0
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            nonlocal locate_calls
+            if "/raw/locate?" in self.path:
+                locate_calls += 1
+                port = self.server.server_port
+                obj_path = "/s3-expired" if locate_calls == 1 else "/s3-fresh"
+                body = json.dumps({
+                    "version": 1,
+                    "path": "artifacts/rollouts.jsonl",
+                    "size": len(payload),
+                    "sha256": expected_sha,
+                    "source": {
+                        "url": f"http://127.0.0.1:{port}{obj_path}",
+                        "format": "tar-zstd-frames-v1",
+                    },
+                    "pieces": [
+                        {"offset": 0, "length": len(frame), "skip": 0, "take": len(payload)},
+                    ],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/s3-expired":
+                self.send_response(403)
+                self.end_headers()
+                return
+            if self.path == "/s3-fresh":
+                rng = self.headers.get("Range", "")
+                s_start, s_end = rng.removeprefix("bytes=").split("-")
+                chunk = frame[int(s_start) : int(s_end) + 1]
+                self.send_response(206)
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        api = DataApiClient(f"http://127.0.0.1:{server.server_port}", max_attempts=1)
+        dest = _source_file(api, "run-403", "artifacts/rollouts.jsonl", tmp_path)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert locate_calls == 2
+    assert dest.read_bytes() == payload
+    assert dest.with_suffix(".sha256").read_text() == expected_sha
+
+
+def test_decode_located_piece_streams_bounded_chunks():
+    """Located zstd decoding reads bounded chunks, discards skip, and enforces take length."""
+    import zstandard
+
+    from autofa.data.source_inputs import _LOCATE_DECODE_CHUNK_BYTES, _decode_located_piece
+
+    prefix = b"P" * (_LOCATE_DECODE_CHUNK_BYTES + 137)
+    middle = b"M" * (_LOCATE_DECODE_CHUNK_BYTES + 509)
+    trailer = b"T" * (_LOCATE_DECODE_CHUNK_BYTES * 2)
+    compressed = zstandard.ZstdCompressor().compress(prefix + middle + trailer)
+
+    read_sizes: list[int] = []
+    real_dctx = zstandard.ZstdDecompressor()
+
+    class TrackingReader:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def read(self, size: int = -1) -> bytes:
+            read_sizes.append(size)
+            return self._inner.read(size)
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+    class TrackingDctx:
+        def stream_reader(self, source, *, read_across_frames=False):
+            return TrackingReader(
+                real_dctx.stream_reader(source, read_across_frames=read_across_frames)
+            )
+
+    decoded = _decode_located_piece(
+        TrackingDctx(), compressed, skip=len(prefix), take=len(middle),
+    )
+    assert decoded == middle
+    assert read_sizes and all(0 < s <= _LOCATE_DECODE_CHUNK_BYTES for s in read_sizes)
+
+    with pytest.raises(DataApiError, match="length mismatch"):
+        _decode_located_piece(
+            real_dctx, compressed, skip=len(prefix), take=len(middle) + len(trailer) + 1,
+        )
