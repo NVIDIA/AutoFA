@@ -26,6 +26,67 @@ from support.evaluation import (
 from support.judge import _reply, _review, local_reply, local_review
 
 
+@pytest.mark.parametrize("change", ["none", "operation_id", "identity"])
+def test_round_preserves_only_identical_native_full_review(
+    tmp_path, monkeypatch, stub_claim_compiler, change,
+):
+    rt, fn = runtime(tmp_path, monkeypatch)
+    monkeypatch.setattr(claude_judge, "_run_review", lambda **kw: reply(kw["review"], "supported"))
+    final, _ = final_review._finalize_one(rt, fn)
+    assert final["status"] == "complete"
+    original = deepcopy(final)
+    if change in {"operation_id", "identity"}:
+        fn.scores["final_review"][change] = "obsolete"
+    monkeypatch.setattr(claude_judge, "_run_review", forbid)
+    checkpoint, _ = final_review._finalize_one(rt, fn, scope="round_checkpoint")
+    assert checkpoint["scope"] == "round_checkpoint"
+    if change == "none":
+        assert checkpoint["status"] == "complete"
+        assert fn.scores["final_review"] == original
+    else:
+        assert "final_review" not in fn.scores
+
+
+@pytest.mark.parametrize("changed_evidence", [False, True])
+def test_round_full_review_operation_checks_evidence_with_identical_verdicts(
+    tmp_path, monkeypatch, stub_claim_compiler, changed_evidence,
+):
+    from autofa.metrics.review_content import RetainedReviewContent
+
+    rt, fn = runtime(tmp_path, monkeypatch)
+    monkeypatch.setattr(claude_judge, "_run_review", lambda **kw: reply(kw["review"], "supported"))
+    final, _ = final_review._finalize_one(rt, fn)
+    assert final["status"] == "complete"
+    original, verdicts = deepcopy(final), deepcopy(fn.scores["behavior_verdicts"])
+    if changed_evidence:
+        item = next(i for i in rt.dataset._fake_items if i["_item_id"] == final["item_ids"][0])
+        item["response_text"] = "BAD changed evidence"
+    # Hold the verdict payloads, including snapshot IDs, fixed. This isolates the
+    # operation check from the earlier content validation and verdict comparison.
+    monkeypatch.setattr(RetainedReviewContent, "apply", lambda self, name, scores: deepcopy(scores))
+    monkeypatch.setattr(claude_judge, "_run_review", forbid)
+    fingerprint = final_review.fingerprint
+    full_operations = []
+
+    def capture(value):
+        result = fingerprint(value)
+        if value.get("identity") == original["identity"] and "items" in value:
+            full_operations.append(result)
+        return result
+
+    monkeypatch.setattr(final_review, "fingerprint", capture)
+    checkpoint, _ = final_review._finalize_one(rt, fn, scope="round_checkpoint")
+    assert checkpoint["status"] == "complete"
+    assert fn.scores["behavior_verdicts"] == verdicts
+    assert len(full_operations) == 1  # The completed full-review operation was compared.
+    if changed_evidence:
+        assert full_operations[0] != original["operation_id"]
+        assert "final_review" not in fn.scores
+    else:
+        assert full_operations[0] == original["operation_id"]
+        assert fn.scores["final_review"] == original
+
+
 def _interrupt_second_review(monkeypatch, calls, failed=()):
     """Interrupt the second review session once; reject every other reviewed case."""
 
