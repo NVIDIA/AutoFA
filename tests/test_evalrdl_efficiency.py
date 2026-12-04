@@ -87,6 +87,26 @@ def _provenance(payload) -> dict:
     return {row["name"]: row for row in payload["provenance"]}
 
 
+def test_harbor_repeat_order_and_fallback_task_identity():
+    from autofa.data.evalrdl_efficiency import _pricing, _summarize
+
+    rollouts = pl.DataFrame({
+        "task_id": ["b", "a", "shared"], "repeat": [1, 0, 0], "reward": [0., 1., 0.],
+        "analysis_task": ["shared", "shared", None], "analysis_condition": ["same"] * 3,
+        "prompt_tokens": [10, 20, 30], "completion_tokens": [1, 2, 3],
+    })
+    for frame in (rollouts, rollouts.reverse()):
+        report = _summarize(frame, pl.DataFrame(), pl.DataFrame(), pl.DataFrame(), _pricing(None))
+        attempts = report["_attempts"]
+        assert (report["n_problems"], report["best_of_n"]) == (2, 0.5)
+        assert dict(zip(attempts["task_id"], attempts["analysis_repeat"], strict=True)) == {
+            "a": 0, "b": 1, "shared": 0,
+        }
+        assert dict(zip(attempts["task_id"], attempts["values"]["total_tokens"], strict=True)) == {
+            "a": 22, "b": 11, "shared": 33,
+        }
+
+
 # --- Which selections can produce an efficiency report ---
 
 def test_efficiency_selection_requires_one_run(tmp_path) -> None:
