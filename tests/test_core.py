@@ -121,6 +121,17 @@ def test_contingency_precision_unavailable_when_an_outcome_class_is_missing():
     assert s["specificity"] == pytest.approx(0.7)
 
 
+def test_contingency_recall_unavailable_when_no_failures_evaluated():
+    s = contingency(0, 3, 0, 7)  # no failures evaluated
+    assert s["recall"] is None and s["sensitivity"] is None
+    # Rates that only need the pass class are still reported.
+    assert s["fpr"] == pytest.approx(0.3)
+    assert s["specificity"] == pytest.approx(0.7)
+
+    s = contingency(0, 0, 0, 0)  # nothing evaluated
+    assert s["recall"] is None and s["fpr"] is None and s["specificity"] is None
+
+
 def test_contingency_two_class_precision_value_is_unchanged():
     s = contingency(8, 2, 2, 8)  # sensitivity = specificity = 0.8
     assert s["ppv_at_pi0"] == pytest.approx(12 / 19)
