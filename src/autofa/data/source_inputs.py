@@ -5,16 +5,20 @@
 
 from __future__ import annotations
 
+import contextvars
 import errno
 import hashlib
 import http.client
 import io
 import json
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+import uuid
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -29,6 +33,7 @@ from autofa.session.managed_launch import preparation_event
 
 _JSON_CHUNK_BYTES = 64 * 1024
 _RAW_SLICE_BYTES = RAW_SLICE_BYTES
+DEFAULT_RAW_SLICE_WORKERS = 8
 _REQUEST_FIELDS = {
     "messages": True, "input": True, "tools": True, "instructions": True, "system": True,
 }
@@ -80,6 +85,189 @@ def _download_diagnostic(exc: BaseException) -> dict[str, Any]:
                               }))}
 
 
+def _write_checksum(path: Path, digest: str) -> None:
+    """Atomically persist a hex checksum so concurrent readers never observe partial writes."""
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.partial")
+    try:
+        temp.write_text(digest, encoding="ascii")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _parse_jsonl_reference(reference: str) -> tuple[str, int] | None:
+    name, _, offset = reference.rpartition(":")
+    if not name.endswith(".jsonl") or not offset.isdigit():
+        return None
+    return name, int(offset)
+
+
+_LOCATE_BATCH_MAX_PIECES = 12
+_LOCATE_BATCH_MAX_COMPRESSED = 4 * 1024 * 1024
+_LOCATE_DOWNLOAD_WORKERS = 12
+
+
+def _try_locate_raw_file(
+    api: DataApiClient, run_id: str, name: str,
+) -> dict[str, Any] | None:
+    """Query EvalRDL /raw/locate; return None if server does not support it."""
+    endpoint = f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/raw/locate"
+    try:
+        plan = api._get_json(endpoint, {"path": name})
+    except DataApiError as exc:
+        if exc.status in {404, 405, 501}:
+            return None
+        raise
+    if not isinstance(plan, dict):
+        return None
+    source = plan.get("source")
+    pieces = plan.get("pieces")
+    if (
+        not isinstance(source, dict)
+        or not isinstance(source.get("url"), str)
+        or source.get("format") not in {"tar-zstd-frames-v1", "file"}
+        or not isinstance(pieces, list)
+        or not pieces
+    ):
+        return None
+    return plan
+
+
+def _coalesce_locate_pieces(pieces: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group contiguous S3 pieces into <=4 MiB compressed / <=12-piece range batches."""
+    batches: list[list[dict[str, Any]]] = []
+    cur: list[dict[str, Any]] = []
+    cur_bytes = 0
+    for piece in pieces:
+        plen = int(piece["length"])
+        poff = int(piece["offset"])
+        if cur:
+            prev = cur[-1]
+            contiguous = int(prev["offset"]) + int(prev["length"]) == poff
+            if (
+                not contiguous
+                or len(cur) >= _LOCATE_BATCH_MAX_PIECES
+                or cur_bytes + plen > _LOCATE_BATCH_MAX_COMPRESSED
+            ):
+                batches.append(cur)
+                cur = []
+                cur_bytes = 0
+        cur.append(piece)
+        cur_bytes += plen
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def _fetch_s3_range(url: str, start: int, length: int, *, timeout: float) -> bytes:
+    """Fetch one exact byte range from a presigned object-storage URL."""
+    req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{start + length - 1}"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    if len(data) != length:
+        raise http.client.IncompleteRead(b"", length - len(data))
+    return data
+
+
+def _download_located_file(
+    api: DataApiClient,
+    plan: dict[str, Any],
+    temp: Path,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+) -> str:
+    """Download and verify a full raw file via parallel compressed S3 range reads."""
+    import zstandard
+
+    src_url = str(plan["source"]["url"])
+    fmt = str(plan["source"]["format"])
+    size = int(plan["size"])
+    expected_sha = plan.get("sha256") if isinstance(plan.get("sha256"), str) else None
+    pieces = plan["pieces"]
+    batches = _coalesce_locate_pieces(pieces)
+
+    def fetch_and_decode(batch: list[dict[str, Any]]) -> list[bytes]:
+        start = int(batch[0]["offset"])
+        total_len = sum(int(p["length"]) for p in batch)
+
+        def _do() -> bytes:
+            return _fetch_s3_range(src_url, start, total_len, timeout=api.timeout)
+
+        raw = api._request_with_retries(
+            _do, label="fetching raw object-storage range", redact_errors=True,
+        )
+        dctx = zstandard.ZstdDecompressor() if fmt == "tar-zstd-frames-v1" else None
+        out_chunks: list[bytes] = []
+        pos = 0
+        for piece in batch:
+            plen = int(piece["length"])
+            skip = int(piece.get("skip") or 0)
+            take = int(piece.get("take") or plen)
+            frame = raw[pos : pos + plen]
+            pos += plen
+            if dctx is not None:
+                with dctx.stream_reader(io.BytesIO(frame), read_across_frames=True) as sr:
+                    dec = sr.read()
+                chunk = dec[skip : skip + take]
+            else:
+                chunk = frame[skip : skip + take]
+            if len(chunk) != take:
+                raise DataApiError("Decoded raw piece length mismatch")
+            out_chunks.append(chunk)
+        return out_chunks
+
+    digest = hashlib.sha256()
+    written = 0
+    if progress:
+        progress(0, size)
+    preparation_event("downloading_raw_source")
+
+    # Bounded sliding window so peak RAM stays <= ~300 MiB even on 130 GiB JSONL files.
+    max_in_flight = _LOCATE_DOWNLOAD_WORKERS + 4
+    with (
+        ThreadPoolExecutor(max_workers=_LOCATE_DOWNLOAD_WORKERS) as pool,
+        temp.open("wb") as handle,
+    ):
+        pending: dict[int, Any] = {}
+        next_submit = 0
+        for idx in range(len(batches)):
+            while next_submit < len(batches) and len(pending) < max_in_flight:
+                pending[next_submit] = pool.submit(fetch_and_decode, batches[next_submit])
+                next_submit += 1
+            chunks = pending.pop(idx).result()
+            for chunk in chunks:
+                written += len(chunk)
+                if written > size:
+                    raise DataApiError("Raw source download exceeded its declared size")
+                digest.update(chunk)
+                handle.write(chunk)
+            if progress:
+                progress(written, size)
+
+    if written != size:
+        raise http.client.IncompleteRead(b"", size - written)
+    actual_sha = digest.hexdigest()
+    if expected_sha and actual_sha != expected_sha:
+        raise DataApiError("Raw source download failed sha256 integrity verification")
+    return actual_sha
+
+
+def _resolve_raw_source_plan(
+    api: DataApiClient, run_id: str, name: str, endpoint: str,
+) -> tuple[dict[str, Any] | None, Any]:
+    """Resolve raw file size via /raw/locate (when zstandard is installed) or /raw/slice."""
+    try:
+        import zstandard  # noqa: F401
+    except ImportError:
+        locate_plan = None
+    else:
+        locate_plan = _try_locate_raw_file(api, run_id, name)
+    if locate_plan is not None:
+        return locate_plan, locate_plan.get("size")
+    stat = api._get_json(endpoint + "/slice", {"path": name, "offset": 0, "length": 0})
+    return None, (stat.get("size") if isinstance(stat, dict) else None)
+
+
 def _source_file(
     api: DataApiClient, run_id: str, name: str, root: Path, *,
     progress: Callable[[int, int], None] | None = None,
@@ -91,11 +279,10 @@ def _source_file(
     if activity:
         activity("Checking raw log size…")
     try:
-        stat = api._get_json(endpoint + "/slice", {"path": name, "offset": 0, "length": 0})
+        locate_plan, size = _resolve_raw_source_plan(api, run_id, name, endpoint)
     except Exception as exc:
         preparation_event("source_preparation_failed", diagnostic=_download_diagnostic(exc))
         raise
-    size = stat.get("size") if isinstance(stat, dict) else None
     if type(size) is not int or size <= 0:
         raise DataApiError("Raw source file has an unknown or invalid size")
     root.mkdir(parents=True, exist_ok=True)
@@ -110,21 +297,31 @@ def _source_file(
                 if activity:
                     activity("Preparing rollout traces…")
                 return dest
-    temp = dest.with_suffix(".partial")
+    temp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.partial")
     last_diagnostic: dict[str, Any] = {}
 
     def download() -> str:
-        nonlocal last_diagnostic
-        # EvalRDL can stream raw archives without supporting byte ranges. A new
-        # request must start over, including its checksum and progress counter.
+        nonlocal last_diagnostic, locate_plan
+        if locate_plan is not None:
+            try:
+                return _download_located_file(api, locate_plan, temp, progress=progress)
+            except BaseException as exc:
+                last_diagnostic = _download_diagnostic(exc)
+                preparation_event("raw_source_attempt_failed", diagnostic=last_diagnostic)
+                temp.unlink(missing_ok=True)
+                # Refresh presigned URL on retry if needed
+                try:
+                    locate_plan = _try_locate_raw_file(api, run_id, name) or locate_plan
+                except Exception:
+                    pass
+                raise
+        # Legacy fallback when server lacks /raw/locate or zstandard is unavailable.
         digest = hashlib.sha256()
         read = 0
         if progress:
             progress(0, size)
         preparation_event("downloading_raw_source")
         try:
-            # Reopen the API endpoint on every attempt to obtain a fresh URL if
-            # redirected. Signed attachment URLs must never appear in errors.
             with urllib.request.urlopen(
                 api._url(endpoint + "/file", {"path": name}), timeout=api.timeout,
             ) as response, temp.open("wb") as handle:
@@ -161,7 +358,7 @@ def _source_file(
             redact_errors=True,
         )
         temp.replace(dest)
-        checksum.write_text(checksum_value, encoding="ascii")
+        _write_checksum(checksum, checksum_value)
         preparation_event("preparing_rollout_traces")
         if activity:
             activity("Preparing rollout traces…")
@@ -186,8 +383,11 @@ def _source_record(
     api: DataApiClient, run_id: str, name: str, offset: int, root: Path, *,
     progress: Callable[[int, int], None] | None = None,
     activity: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     """Fetch and cache only the JSONL record beginning at ``offset``."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise DataApiError("Raw source fetch cancelled")
     preparation_event("checking_raw_source")
     try:
         if offset < 0:
@@ -199,10 +399,11 @@ def _source_record(
         if dest.is_file() and checksum.is_file():
             with dest.open("rb") as handle:
                 if hashlib.file_digest(handle, "sha256").hexdigest() == checksum.read_text():
-                    preparation_event("source_cache_verified")
+                    if cancel_event is None or not cancel_event.is_set():
+                        preparation_event("source_cache_verified")
                     return dest
 
-        temp = dest.with_suffix(".partial")
+        temp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.partial")
         digest = hashlib.sha256()
         written = 0
         endpoint = f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/raw/slice"
@@ -219,6 +420,8 @@ def _source_record(
         try:
             with temp.open("wb") as handle:
                 while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise DataApiError("Raw source fetch cancelled")
                     data = whole_characters(api._get_json(
                         endpoint, {"path": name, "offset": cursor, "length": _RAW_SLICE_BYTES},
                         on_retry=retrying,
@@ -249,8 +452,9 @@ def _source_record(
                 progress(written, written)
             checksum_value = digest.hexdigest()
             temp.replace(dest)
-            checksum.write_text(checksum_value, encoding="ascii")
-            preparation_event("preparing_rollout_traces")
+            _write_checksum(checksum, checksum_value)
+            if cancel_event is None or not cancel_event.is_set():
+                preparation_event("preparing_rollout_traces")
             if activity:
                 activity("Preparing rollout traces…")
         except BaseException:
@@ -258,8 +462,11 @@ def _source_record(
             raise
         return dest
     except BaseException as exc:
-        diagnostic = _download_diagnostic(exc)
-        preparation_event("source_preparation_failed", diagnostic=diagnostic)
+        if cancel_event is None or not cancel_event.is_set():
+            diagnostic = _download_diagnostic(exc)
+            preparation_event("source_preparation_failed", diagnostic=diagnostic)
+        else:
+            diagnostic = _download_diagnostic(exc)
         if isinstance(exc, DataApiError):
             exc.diagnostic = diagnostic
         raise
@@ -286,6 +493,109 @@ def cache_raw_source_file(
     )
 
 
+def _raw_fetch_error(exc: DataApiError, *, run_id: str, reference: str) -> DataApiError:
+    wrapped = DataApiError(f"{exc} (run={run_id}, source={reference})", status=exc.status)
+    if hasattr(exc, "diagnostic"):
+        wrapped.diagnostic = exc.diagnostic
+    return wrapped
+
+
+def prefetch_source_records(
+    references: Iterable[str],
+    *,
+    api: DataApiClient,
+    run_id: str,
+    root: Path,
+    source_files: dict[str, Path],
+    max_workers: int = DEFAULT_RAW_SLICE_WORKERS,
+    progress: Callable[[int, int], None] | None = None,
+    activity: Callable[[str], None] | None = None,
+) -> None:
+    """Concurrently fetch and cache uncached raw JSONL records for a batch of rollouts."""
+    pending: list[tuple[str, str, int]] = []
+    seen: set[str] = set()
+    for reference in references:
+        if not reference or reference in seen or reference in source_files:
+            continue
+        parsed = _parse_jsonl_reference(reference)
+        if parsed is None:
+            continue
+        name, offset = parsed
+        if name in source_files:
+            continue
+        seen.add(reference)
+        pending.append((reference, name, offset))
+    if not pending:
+        return
+    workers = max(1, max_workers)
+    if len(pending) == 1 or workers == 1:
+        for reference, name, offset in pending:
+            try:
+                source_files[reference] = _source_record(
+                    api, run_id, name, offset, root, progress=progress, activity=activity,
+                )
+            except DataApiError as exc:
+                raise _raw_fetch_error(exc, run_id=run_id, reference=reference) from exc
+        return
+    if activity:
+        activity(f"Fetching {len(pending)} selected raw records…")
+    progress_lock = threading.Lock()
+    bytes_by_ref: dict[str, int] = {}
+
+    def report_bytes(ref: str, done: int) -> None:
+        if progress is None or done <= 0:
+            return
+        with progress_lock:
+            if done <= bytes_by_ref.get(ref, 0):
+                return
+            bytes_by_ref[ref] = done
+            total_done = sum(bytes_by_ref.values())
+            progress(total_done, total_done)
+
+    def make_slice_progress(ref: str) -> Callable[[int, int], None] | None:
+        if progress is None:
+            return None
+        return lambda done, _total: report_bytes(ref, done)
+
+    pool_size = min(workers, len(pending))
+    cancel_event = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=pool_size)
+    completed = False
+    try:
+        futures = {
+            pool.submit(
+                contextvars.copy_context().run,
+                _source_record,
+                api,
+                run_id,
+                name,
+                offset,
+                root,
+                progress=make_slice_progress(reference),
+                activity=None,
+                cancel_event=cancel_event,
+            ): reference
+            for reference, name, offset in pending
+        }
+        for future in as_completed(futures):
+            reference = futures[future]
+            try:
+                path = future.result()
+            except DataApiError as exc:
+                cancel_event.set()
+                raise _raw_fetch_error(exc, run_id=run_id, reference=reference) from exc
+            source_files[reference] = path
+            if progress is not None:
+                report_bytes(reference, path.stat().st_size)
+        completed = True
+    finally:
+        if not completed:
+            cancel_event.set()
+        pool.shutdown(wait=completed, cancel_futures=not completed)
+    if activity:
+        activity("Preparing rollout traces…")
+
+
 def _source_record_path(
     api: DataApiClient, run_id: str, name: str, offset: int, root: Path,
     files: dict[str, Path],
@@ -298,9 +608,12 @@ def _source_record_path(
         return files[reference], 0
     if name in files:
         return files[name], offset
-    files[reference] = _source_record(
-        api, run_id, name, offset, root, progress=progress, activity=activity,
-    )
+    try:
+        files[reference] = _source_record(
+            api, run_id, name, offset, root, progress=progress, activity=activity,
+        )
+    except DataApiError as exc:
+        raise _raw_fetch_error(exc, run_id=run_id, reference=reference) from exc
     return files[reference], 0
 
 

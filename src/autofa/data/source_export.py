@@ -283,8 +283,17 @@ def _materialize(
 
     total_rollouts = run_meta.get("n_rollouts")
     whole_run = type(total_rollouts) is int and total_rollouts == len(identities)
+    use_complete_raw_file = whole_run or (
+        type(total_rollouts) is int
+        and total_rollouts > 0
+        and len(identities) * 2 >= total_rollouts
+    )
     selection = None if whole_run else [(task, repeat) for task, repeat, _ in identities]
-    from autofa.data.source_inputs import cache_raw_source_file, recover_initial_inputs
+    from autofa.data.source_inputs import (
+        cache_raw_source_file,
+        prefetch_source_records,
+        recover_initial_inputs,
+    )
     from autofa.data.source_trajectory import recover_raw_trajectory
 
     input_root = root / "initial-inputs"
@@ -315,6 +324,7 @@ def _materialize(
         )
     temp = out.with_name(f".{out.name}.{uuid.uuid4().hex}.partial")
     try:
+        prefetched_archive: object = None
         with TraceArchives(bulk_root, api=api, run_id=canonical_id,
                            identities=[(task, repeat) for task, repeat, _ in identities],
                            whole_run=whole_run, progress=download_progress,
@@ -333,10 +343,21 @@ def _materialize(
                 counts["n_events"] += len(raw["events"])
                 counts["n_tool_calls"] += len(raw["calls"])
                 del raw
-                if whole_run:
+                if use_complete_raw_file:
                     cache_raw_source_file(
                         record, api=api, run_id=canonical_id, root=input_root,
                         source_files=source_files, download_progress=raw_download_progress,
+                        activity=activity,
+                    )
+                elif bulk.current is not prefetched_archive:
+                    prefetched_archive = bulk.current
+                    prefetch_source_records(
+                        bulk.current_raw_record_refs(),
+                        api=api,
+                        run_id=canonical_id,
+                        root=input_root,
+                        source_files=source_files,
+                        progress=raw_download_progress,
                         activity=activity,
                     )
                 recover_initial_inputs(
