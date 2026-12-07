@@ -195,11 +195,19 @@ def test_sdk_command_passes_large_system_prompt_as_file(tmp_path, prompt_dir, ha
     command = SubprocessCLITransport(prompt="Inspect", options=options)._build_command()
     option = options.system_prompt
     assert isinstance(option, dict) and option["type"] == "file"
-    flag = command.index("--system-prompt-file")
-    assert command[flag + 1] == option["path"]
+    # SDK releases emit either "--system-prompt-file <path>" or "--system-prompt-file=<path>".
+    if "--system-prompt-file" in command:
+        path = command[command.index("--system-prompt-file") + 1]
+    else:
+        path = next(a for a in command if a.startswith("--system-prompt-file="))
+        path = path.removeprefix("--system-prompt-file=")
+    assert path == option["path"]
     assert Path(option["path"]).parent == prompt_dir
     assert Path(option["path"]).read_text(encoding="utf-8") == prompt
-    assert "--system-prompt" not in command
+    assert not any(
+        argument == "--system-prompt" or argument.startswith("--system-prompt=")
+        for argument in command
+    )
     assert not any("Discovery protocol line." in argument for argument in command)
     assert all(len(argument.encode("utf-8")) < 131_072 for argument in command)
 
