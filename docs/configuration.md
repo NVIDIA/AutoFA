@@ -188,6 +188,8 @@ hub_api_key_env = ""
 taxonomy_first_pass = "llm"  # llm or agentic
 taxonomy_second_pass = "llm"  # off, llm, or agentic
 taxonomy_agentic_max_turns = 128  # Investigation-tool calls per agentic pass
+detector_rubrics = {}  # Rubric ID/code or taxonomy leaf = Markdown path
+detector_rubric_versions = {}  # Required when a Markdown file has no version
 
 # Optional EvalRDL remote server (run catalog + AutoFA parquet export)
 data_api_base_url = ""
@@ -605,6 +607,12 @@ asked to cite what it read and submit or abstain.
 Both harnesses also have a 10-minute session timeout. The same bounded pass
 setup is available from
 **Settings > Taxonomy classification** and the interactive classification flow.
+
+`autofa detect` reuses these judge pass settings for independent
+[rubric detection](modular-detectors.md). `detector_rubrics` maps a taxonomy
+leaf selector or standalone rubric ID/code to a Markdown file.
+`detector_rubric_versions` supplies a version when that file has no frontmatter
+version. Relative paths are resolved from the `autofa.toml` directory.
 
 Practical starting points:
 

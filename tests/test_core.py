@@ -103,6 +103,72 @@ def test_contingency_reports_wald_or_ci_only_when_every_cell_is_positive():
     assert s["or_ci_low"] < s["odds_ratio"] < s["or_ci_high"]
 
 
+def test_contingency_precision_unavailable_when_an_outcome_class_is_missing():
+    """Normalized precision needs both classes. With no evaluated successes the
+    old formula silently used 1 - specificity = 1 as the false-positive term and
+    reported π₀ itself (0.30) while also reporting FPR = 0."""
+    s = contingency(10, 0, 0, 0)  # every observed failure flagged, no successes
+    assert s["recall"] == 1.0
+    assert s["ppv_at_pi0"] is None
+    assert s["fpr"] is None and s["specificity"] is None
+    assert s["youden_j"] is None and s["f1_at_pi0"] is None
+
+    s = contingency(0, 3, 0, 7)  # no failures evaluated
+    assert s["ppv_at_pi0"] is None
+    assert s["youden_j"] is None and s["f1_at_pi0"] is None
+    # Rates that only need the pass class are still reported.
+    assert s["fpr"] == pytest.approx(0.3)
+    assert s["specificity"] == pytest.approx(0.7)
+
+
+def test_contingency_two_class_precision_value_is_unchanged():
+    s = contingency(8, 2, 2, 8)  # sensitivity = specificity = 0.8
+    assert s["ppv_at_pi0"] == pytest.approx(12 / 19)
+    assert s["f1_at_pi0"] == pytest.approx(12 / 17)
+    assert s["youden_j"] == pytest.approx(0.6)
+
+
+def test_extract_metrics_keeps_unavailable_within_parent_precision_unavailable():
+    """An explicitly unavailable within-parent ppv must not fall back to the
+    corpus score: the parent-defined subset needs its own outcome support."""
+    scores = {
+        "within_parent": "parent", "within_recall": 1.0, "within_ppv_at_pi0": None,
+        "recall": 0.8, "ppv_at_pi0": 1.0,
+    }
+    metrics = extract_metrics(scores)
+    assert metrics["normalized_precision_available"] is False
+    assert metrics["coverage_available"] is True
+
+
+def test_streaming_accumulator_finalize_tolerates_missing_pass_class():
+    """finalize() sorts on f1_at_pi0; with no evaluated passes every bucket's
+    f1 is unavailable (None) and the sort must still order the rows."""
+    acc = StreamingBucketAccumulator()
+    acc.update("flagged", is_correct=False, item_id="f1")
+    acc.update("flagged", is_correct=False, item_id="f2")
+    acc.update("other", is_correct=False, item_id="f3")
+    rows = acc.finalize()
+    assert [row["bucket"] for row in rows] == ["flagged", "other"]
+    for row in rows:
+        assert row["fpr"] is None and row["specificity"] is None
+        assert row["ppv_at_pi0"] is None and row["f1_at_pi0"] is None
+
+
+def test_streaming_accumulator_sampled_finalize_tolerates_missing_pass_class():
+    """Weighted finalize() feeds fpr into the sampling intervals; with no
+    evaluated passes the unavailable FPR is substituted with 0, which against
+    zero effective passes yields the full [0, 1] interval instead of raising."""
+    acc = StreamingBucketAccumulator()
+    for i in range(3):
+        acc.update("flagged", is_correct=False, item_id=f"f{i}", weight=2.0)
+    rows = acc.finalize()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["sampled"] is True
+    assert row["fpr"] is None and row["f1_at_pi0"] is None
+    assert row["fpr_ci_low"] == 0.0 and row["fpr_ci_high"] == 1.0
+
+
 def test_pct_caught_from_cells_when_rate_withheld():
     # Unrepresented sampling strata null the stored rate but keep the cells.
     withheld = {"a": 634.0, "b": 0.0, "c": 251.0, "d": 2115.0, "n_items": 3000,

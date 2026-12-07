@@ -1148,7 +1148,7 @@ def test_openai_provider_retries_and_normalizes_transport_errors() -> None:
 
 
 def test_openai_provider_supports_responses_api() -> None:
-    model = "openai/openai/eccn-gpt-6-sol"
+    model = "provider/example-judge"
     response = SimpleNamespace(
         model=model, status="completed", error=None,
         output_text=_reply(kind=_choice("a", "Event 1 supports A.")),

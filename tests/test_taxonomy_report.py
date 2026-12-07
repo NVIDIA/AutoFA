@@ -199,7 +199,7 @@ def test_incompatible_results_do_not_vote_together(tmp_path: Path) -> None:
 def test_judge_configuration_covers_effective_settings_but_not_timeout() -> None:
     row = {
         "_second_pass_method": "off",
-        "judge": {"provider": "chat", "model": "us/azure/openai/gpt-5.6-luna",
+        "judge": {"provider": "chat", "model": "provider/example-judge",
                   "api": "chat_completions", "reasoning_effort": "endpoint_default",
                   "max_tokens": 4096, "base_url": "https://judge.example/v1/",
                   "timeout_seconds": 300},
@@ -290,6 +290,7 @@ def test_review_retry_keeps_one_composed_judge_identity() -> None:
         **shared, "status": "ok", "judge": {**judge, "model": "review-model"},
         "second_pass": {"method": "agentic", "status": "completed", "receipts": {
             "harness": "codex", "model": "review-model", "max_turns": 32,
+            "tool_budget_semantics": "investigation_calls_v1",
         }},
     }
     failed["judge_configuration"] = report._judge_configuration(failed)
@@ -307,28 +308,256 @@ def test_review_retry_keeps_one_composed_judge_identity() -> None:
 
 def test_sibling_manifest_settings_keep_same_model_judges_distinct(tmp_path: Path) -> None:
     row = _result_record("same-rollout",
-                         judge={"provider": "chat", "model": "eccn-claude-5-5-sonnet"})
+                         judge={"provider": "chat", "model": "provider/claude-sonnet-5-5"})
     first = _write_jsonl(tmp_path / "first.jsonl", [row])
     second = _write_jsonl(tmp_path / "second.jsonl", [row])
     _write_manifest(first, judge={
-        "provider": "chat", "model": "eccn-claude-5-5-sonnet",
+        "provider": "chat", "model": "provider/claude-sonnet-5-5",
         "base_url": "https://first.example/v1", "api": "chat_completions",
         "reasoning_effort": "high", "max_tokens": 4096,
     })
     _write_manifest(second, second_pass="llm", judge={
-        "provider": "chat", "model": "eccn-claude-5-5-sonnet",
+        "provider": "chat", "model": "provider/claude-sonnet-5-5",
         "base_url": "https://second.example/v1", "api": "responses",
         "reasoning_effort": "medium", "max_tokens": 8192,
     })
 
-    [case] = report.build_report([first, second])["rollouts"]
+    data = report.build_report([first, second])
+    [case] = data["rollouts"]
 
     assert case["judge_count"] == 2
-    assert len({item["judge_configuration"] for item in case["judgments"]}) == 2
+    configurations = {item["judge_configuration"] for item in case["judgments"]}
+    assert len(configurations) == 2
+    assert all(";" not in item["judge_name"] for item in case["judgments"])
+    assert {
+        item["configuration"] for item in data["meta"]["judge_details"]
+    } == configurations
     assert {item["second_pass_method"] for item in case["judgments"]} == {"off", "llm"}
     assert {item["judge_base_url"] for item in case["judgments"]} == {
         "https://first.example/v1", "https://second.example/v1",
     }
+
+
+def test_same_model_judges_get_short_names_from_differing_settings() -> None:
+    prefix = "agentic/gpt-6.1-sol;api=codex_restricted;reasoning=high;first_pass=agentic"
+    limited = (
+        f"{prefix};first_pass_configuration=aaa;first_pass_max_turns=128;"
+        "first_pass_budget_semantics=investigation_calls_v1"
+    )
+    unlimited = (
+        f"{prefix};first_pass_configuration=bbb;first_pass_max_turns=unspecified;"
+        "first_pass_budget_semantics=investigation_calls_v1"
+    )
+    judgments = [
+        {"judge_configuration": limited, "judge_model": "gpt-6.1-sol"},
+        {"judge_configuration": unlimited, "judge_model": "gpt-6.1-sol"},
+        {
+            "judge_configuration": "llm/claude-sonnet-5-5;reasoning=high",
+            "judge_model": "claude-sonnet-5-5",
+        },
+    ]
+
+    names = report._judge_names(judgments)
+
+    assert names[limited] == "GPT-6.1 Sol (128 calls)"
+    assert names[unlimited] == "GPT-6.1 Sol (no call limit)"
+    assert ";" not in names["llm/claude-sonnet-5-5;reasoning=high"]
+
+
+def test_same_model_judge_names_ignore_nested_parent_settings() -> None:
+    parent = (
+        "agentic/gpt-6.1-sol;reasoning=low;first_pass_max_turns=32;"
+        "first_pass_budget_semantics=legacy_turns;endpoint=https://parent.example/v1"
+    )
+    prefix = (
+        "agentic/gpt-6.1-sol;reasoning=high;first_pass=agentic;"
+        "first_pass_budget_semantics=investigation_calls_v1"
+    )
+    first = f"{prefix};first_pass_max_turns=64;parent_configuration={parent};endpoint=current"
+    second = f"{prefix};first_pass_max_turns=128;parent_configuration={parent};endpoint=current"
+
+    names = report._judge_names([
+        {"judge_configuration": first, "judge_model": "gpt-6.1-sol"},
+        {"judge_configuration": second, "judge_model": "gpt-6.1-sol"},
+    ])
+
+    assert names[first] == "GPT-6.1 Sol (64 calls)"
+    assert names[second] == "GPT-6.1 Sol (128 calls)"
+
+
+def test_judge_name_differentiators_format_models_and_legacy_turn_limits() -> None:
+    model_prefix = "llm/gpt-6.1-sol;reasoning=high;first_pass=llm;first_pass_model="
+    model_names = report._judge_names([
+        {
+            "judge_configuration": f"{model_prefix}route/claude-sonnet-5-5",
+            "judge_model": "gpt-6.1-sol",
+        },
+        {
+            "judge_configuration": f"{model_prefix}route/gemini-4-argon",
+            "judge_model": "gpt-6.1-sol",
+        },
+    ])
+    legacy_prefix = "agentic/gpt-6.1-sol;first_pass=agentic;first_pass_max_turns="
+    legacy_names = report._judge_names([
+        {
+            "judge_configuration": f"{legacy_prefix}32",
+            "judge_model": "gpt-6.1-sol",
+        },
+        {
+            "judge_configuration": f"{legacy_prefix}64",
+            "judge_model": "gpt-6.1-sol",
+        },
+    ])
+
+    assert set(model_names.values()) == {
+        "GPT-6.1 Sol (Claude Sonnet 5.5)",
+        "GPT-6.1 Sol (Gemini 4 Argon)",
+    }
+    assert set(legacy_names.values()) == {
+        "GPT-6.1 Sol (32 turns)",
+        "GPT-6.1 Sol (64 turns)",
+    }
+
+
+def test_same_model_judges_differing_only_by_hash_are_numbered() -> None:
+    first = "agentic/gpt-6.1-sol;reasoning=high;first_pass_configuration=aaa"
+    second = "agentic/gpt-6.1-sol;reasoning=high;first_pass_configuration=bbb"
+
+    names = report._judge_names([
+        {"judge_configuration": first, "judge_model": "gpt-6.1-sol"},
+        {"judge_configuration": second, "judge_model": "gpt-6.1-sol"},
+    ])
+
+    assert names == {first: "GPT-6.1 Sol #1", second: "GPT-6.1 Sol #2"}
+
+
+def test_numbered_judge_names_skip_names_already_in_use() -> None:
+    first = "agentic/judge-a;first_pass_configuration=aaa"
+    second = "agentic/judge-a;first_pass_configuration=bbb"
+    lookalike = "agentic/judge-a-#1"
+
+    names = report._judge_names([
+        {"judge_configuration": first, "judge_model": "judge-a"},
+        {"judge_configuration": second, "judge_model": "judge-a"},
+        {"judge_configuration": lookalike, "judge_model": "judge-a-#1"},
+    ])
+
+    assert names[lookalike] == "Judge A #1"
+    assert {names[first], names[second]} == {"Judge A #2", "Judge A #3"}
+
+
+def test_failed_reviews_without_receipts_label_call_limits() -> None:
+    rows = []
+    for rollout, limit in (("first", 32), ("second", 64)):
+        rows.append({
+            "rollout_id": rollout, "status": "review_failed", "selected_code": "OWN-IF",
+            "first_pass": {"method": "llm", "status": "completed",
+                           "requested_model": "first-model", "configuration_sha256": "a" * 64},
+            "second_pass": {"method": "agentic", "status": "failed"},
+            "judge": {
+                "provider": "chat", "model": "first-model", "requested_model": "first-model",
+                "configuration_sha256": "a" * 64, "second_pass_requested_model": "review-model",
+                "harness": "codex", "configured_max_turns": limit,
+                "tool_budget_semantics": "investigation_calls_v1",
+            },
+        })
+
+    names = report.classification_judge_views(rows, include_review_failed=True)
+
+    assert len(names) == 2
+    assert all("calls" in name and "turns" not in name for name in names)
+
+
+def test_first_pass_budget_semantics_do_not_inherit_review_semantics() -> None:
+    row = _result_record(
+        "rollout",
+        first_pass={
+            "method": "agentic",
+            "status": "completed",
+            "requested_model": "legacy-first-pass",
+            "receipts": {},
+        },
+        second_pass={"method": "agentic", "status": "completed"},
+        judge={
+            "provider": "agentic",
+            "model": "review-model",
+            "configured_max_turns": 64,
+            "tool_budget_semantics": "investigation_calls_v1",
+        },
+    )
+
+    compact = report._compact_record(row)
+
+    assert compact["first_pass_budget_semantics"] is None
+    assert compact["second_pass_budget_semantics"] == "investigation_calls_v1"
+
+
+def test_exact_judge_configuration_is_a_stable_selector() -> None:
+    first = _result_record(
+        "first",
+        judge={
+            "provider": "chat",
+            "model": "judge-a",
+            "api": "chat_completions",
+            "configuration_sha256": "a" * 64,
+        },
+    )
+    second = _result_record(
+        "second",
+        judge={
+            "provider": "chat",
+            "model": "judge-a",
+            "api": "chat_completions",
+            "configuration_sha256": "b" * 64,
+        },
+    )
+    added_later = _result_record(
+        "added-later",
+        judge={
+            "provider": "chat",
+            "model": "judge-a",
+            "api": "chat_completions",
+            "configuration_sha256": "0" * 64,
+        },
+    )
+    configuration = report._judge_configuration(first)
+    initial_views = report.classification_judge_views([first, second])
+    expanded_rows = [first, second, added_later]
+    expanded_views = report.classification_judge_views(expanded_rows)
+
+    assert report.resolve_classification_judge_view([first, second], configuration) == configuration
+    assert report.resolve_classification_judge_view(expanded_rows, configuration) == configuration
+    assert next(name for name, value in initial_views.items() if value == configuration) != next(
+        name for name, value in expanded_views.items() if value == configuration
+    )
+    selected = report.aggregate_classification_rows(
+        expanded_rows,
+        judge_view=configuration,
+    )
+
+    assert [row["rollout_id"] for row in selected] == ["first"]
+
+
+def test_judge_provenance_includes_window_budget() -> None:
+    row = _result_record(
+        "rollout",
+        digest_budget={"target_serialized_characters": 1_491_000},
+        judge={
+            "provider": "chat",
+            "model": "judge-a",
+            "configuration_sha256": "a" * 64,
+        },
+    )
+    [judgment] = report.aggregate_classification_rows([row])[0]["judgments"]
+    configuration = judgment["judge_configuration"]
+
+    assert judgment["window_max_characters"] == 1_491_000
+    assert (
+        report._judge_details([judgment], {configuration: "Judge A"})[0][
+            "window_max_characters"
+        ]
+        == ["1491000"]
+    )
 
 
 # --- records ---

@@ -57,6 +57,7 @@ def build_trace_judgement_windows(
     ]
     auxiliary_lanes = context.get("auxiliary_lanes") or []
     trace_resources = context.get("trace_resources") or {}
+    candidate_output_artifacts = context.get("candidate_output_artifacts") or []
     base = {
         "coverage": context.get("coverage"),
         "source_judgement_characters": serialized_characters(context),
@@ -134,6 +135,19 @@ def build_trace_judgement_windows(
         max_serialized_characters=max_serialized_characters,
     ):
         drafts.append(([], [], _resource_window_extra(selected)))
+
+    artifact_units = _candidate_artifact_window_units(
+        candidate_output_artifacts,
+        base=base,
+        max_serialized_characters=max_serialized_characters,
+    )
+    for selected in _pack_units(
+        artifact_units,
+        _candidate_artifact_window_extra,
+        base=base,
+        max_serialized_characters=max_serialized_characters,
+    ):
+        drafts.append(([], [], _candidate_artifact_window_extra(selected)))
 
     windows: list[dict[str, Any]] = []
     for index, (local_events, overlap_event_indexes, extra) in enumerate(drafts):
@@ -302,6 +316,76 @@ def _resource_window_extra(
     for item in _flatten(units):
         grouped.setdefault(str(item["resource"]), []).append(item["row"])
     return {"trace_resources": grouped}
+
+
+def _candidate_artifact_window_units(
+    artifacts: Any,
+    *,
+    base: dict[str, Any],
+    max_serialized_characters: int,
+) -> list[list[dict[str, Any]]]:
+    if not isinstance(artifacts, list):
+        return []
+    units: list[list[dict[str, Any]]] = []
+    target = max(128, min(8_000, max_serialized_characters // 16))
+    for artifact_index, artifact in enumerate(artifacts):
+        if not isinstance(artifact, dict):
+            continue
+        unit = [artifact]
+        candidate = _window_payload(
+            base,
+            [],
+            index=_FIT_SENTINEL,
+            count=_FIT_SENTINEL,
+            overlap_event_indexes=[],
+            window_sha256=_HASH_SENTINEL,
+            extra=_candidate_artifact_window_extra([unit]),
+        )
+        if serialized_characters(candidate) <= max_serialized_characters:
+            units.append(unit)
+            continue
+        content = artifact.get("content")
+        source = (
+            content
+            if isinstance(content, str)
+            else json.dumps(
+                artifact, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+        )
+        source_sha256 = hashlib.sha256(source.encode()).hexdigest()
+        ranges = [
+            (start, min(len(source), start + target))
+            for start in range(0, len(source), target)
+        ]
+        metadata = {
+            key: value
+            for key, value in artifact.items()
+            if key != "content"
+        }
+        for chunk_index, (start, end) in enumerate(ranges):
+            value = source[start:end]
+            units.append([{
+                **metadata,
+                "id": artifact.get("id") or f"candidate-output-{artifact_index}",
+                "content": value,
+                "artifact_chunk": {
+                    "encoding": "text" if isinstance(content, str) else "canonical_json",
+                    "source_sha256": source_sha256,
+                    "source_characters": len(source),
+                    "index": chunk_index,
+                    "count": len(ranges),
+                    "character_start": start,
+                    "character_end": end,
+                    "sha256": hashlib.sha256(value.encode()).hexdigest(),
+                },
+            }])
+    return units
+
+
+def _candidate_artifact_window_extra(
+    units: list[list[dict[str, Any]]],
+) -> dict[str, Any]:
+    return {"candidate_output_artifacts": _flatten(units)}
 
 
 def _atomic_units(events: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -635,6 +719,10 @@ def _window_payload(
     elif (extra or {}).get("trace_resources"):
         event_indexes = []
         window_scope = "trace_resources"
+        window_lane = None
+    elif (extra or {}).get("candidate_output_artifacts"):
+        event_indexes = []
+        window_scope = "candidate_output_artifacts"
         window_lane = None
     else:
         event_indexes = _event_indexes(local_events)

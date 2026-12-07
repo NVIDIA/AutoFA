@@ -282,10 +282,22 @@ def test_gym_native_uses_first_producer_identity(identity):
     assert request == initial_request(raw_record(), task="task", repeat=0)
 
 
-def test_gym_native_explicit_task_index_wins_over_instance_id():
-    raw = gym_native_record(instance_id="instance_repo__name", _ng_task_index=59)
+@pytest.mark.parametrize("identity", [
+    {"instance_id": "instance_repo__name", "_ng_task_index": 59},
+    {"task_name": "terminal-bench/merge-diff-arc-agi-task", "_ng_task_index": 59},
+    {
+        "instance_id": "instance_repo__name",
+        "task_name": "suite/task-one",
+        "_ng_task_index": 59,
+    },
+])
+def test_gym_native_explicit_task_index_wins_over_descriptive_metadata(identity):
+    raw = gym_native_record(**identity)
     request = initial_request(raw, task="59", repeat=0)
     assert request == initial_request(raw_record(), task="task", repeat=0)
+
+    with pytest.raises(DataApiError, match="identity does not match rollout"):
+        initial_request(raw, task="60", repeat=0)
 
 
 @pytest.mark.parametrize("identity", [
@@ -293,7 +305,6 @@ def test_gym_native_explicit_task_index_wins_over_instance_id():
     {"verifier_metadata": {"task_id": "suite/task-one"}, "_ng_task_index": 59},
     {"task_id": "suite/task-one", "_ng_task_index": 59},
     {"problem_id": "suite/task-one", "_ng_task_index": 59},
-    {"task_name": "suite/task-one", "_ng_task_index": 59},
 ])
 def test_gym_numeric_index_does_not_override_authoritative_producer_ids(identity):
     with pytest.raises(DataApiError, match="identity does not match rollout"):

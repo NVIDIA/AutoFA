@@ -260,6 +260,8 @@ class Config:
     taxonomy_first_pass: str = default_field("taxonomy_first_pass")
     taxonomy_second_pass: str = default_field("taxonomy_second_pass")
     taxonomy_agentic_max_turns: int = default_field("taxonomy_agentic_max_turns")
+    detector_rubrics: dict[str, str] = default_field("detector_rubrics")
+    detector_rubric_versions: dict[str, str] = default_field("detector_rubric_versions")
     # Auto prefers Decisions for fixed labels and Responses for generated text.
     feature_api: str = default_field("feature_api")
     judge_api: str = default_field("judge_api")
@@ -684,6 +686,11 @@ def load_config(*, read_only: bool = False) -> Config:
     validate_taxonomy_first_pass(cfg.taxonomy_first_pass)
     validate_taxonomy_second_pass(cfg.taxonomy_second_pass)
     validate_taxonomy_agentic_max_turns(cfg.taxonomy_agentic_max_turns)
+    cfg.detector_rubrics = _string_mapping(cfg.detector_rubrics, "detector_rubrics")
+    cfg.detector_rubric_versions = _string_mapping(
+        cfg.detector_rubric_versions,
+        "detector_rubric_versions",
+    )
     from autofa.llm.endpoints import LLM_APIS
 
     if not isinstance(cfg.feature_api, str) or cfg.feature_api not in LLM_APIS:
@@ -712,7 +719,26 @@ def load_config(*, read_only: bool = False) -> Config:
         if getattr(cfg, key):
             setattr(cfg, key, local_path(getattr(cfg, key)))
     cfg.skill_paths = [local_path(raw) for raw in cfg.skill_paths]
+    cfg.detector_rubrics = {
+        selector: local_path(raw) for selector, raw in cfg.detector_rubrics.items()
+    }
     return cfg
+
+
+def _string_mapping(value: object, name: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a table of nonblank string keys and values")
+    result: dict[str, str] = {}
+    for key, item in value.items():
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(item, str)
+            or not item.strip()
+        ):
+            raise ValueError(f"{name} must be a table of nonblank string keys and values")
+        result[key.strip()] = item.strip()
+    return result
 
 
 def _toml_value(value: Any) -> str:

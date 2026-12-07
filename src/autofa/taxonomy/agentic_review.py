@@ -102,7 +102,7 @@ def _schema(
 class TaxonomyEvidenceReview:
     """In-memory, receipt-producing evidence capability for one rollout."""
 
-    taxonomy: Taxonomy
+    taxonomy: Taxonomy | None
     incident: dict[str, Any]
     first_pass: dict[str, Any] | None
     windows: list[dict[str, Any]]
@@ -183,12 +183,16 @@ class TaxonomyEvidenceReview:
                     if self.first_pass is not None
                     else {"classification_mode": "direct"}
                 ),
-                "taxonomy": {
-                    "id": self.taxonomy.taxonomy_id,
-                    "version": self.taxonomy.version,
-                    "sha256": self.taxonomy.content_sha256,
-                    "leaf_count": len(tuple(self.taxonomy.leaves())),
-                },
+                "taxonomy": (
+                    {
+                        "id": self.taxonomy.taxonomy_id,
+                        "version": self.taxonomy.version,
+                        "sha256": self.taxonomy.content_sha256,
+                        "leaf_count": len(tuple(self.taxonomy.leaves())),
+                    }
+                    if self.taxonomy is not None
+                    else None
+                ),
             },
         )
 
@@ -1076,6 +1080,7 @@ class TaxonomyEvidenceReview:
         receipt = {
             "artifact_idx": artifact_idx,
             "page": page,
+            "available": evidence.get("status") == "available",
             "fingerprint": self._artifact_fingerprint(evidence),
         }
         previous = next(
@@ -1330,7 +1335,7 @@ class TaxonomyEvidenceReview:
             raise ValueError("limit must be an integer between 1 and 100")
         needle = query.strip().casefold()
         matches = []
-        for node in self.taxonomy.leaves():
+        for node in self._taxonomy().leaves():
             text = " ".join(
                 (
                     node.id,
@@ -1388,7 +1393,7 @@ class TaxonomyEvidenceReview:
         candidate_leaves: list[str],
         unresolved_questions: list[str] | None = None,
     ) -> dict[str, Any]:
-        leaves = {node.code or node.id for node in self.taxonomy.leaves()}
+        leaves = {node.code or node.id for node in self._taxonomy().leaves()}
         valid = {*leaves, NO_FAILURE_CODE}
         if not isinstance(candidate_leaves, list) or not candidate_leaves:
             raise ValueError("candidate_leaves must be a nonempty list")
@@ -1430,7 +1435,7 @@ class TaxonomyEvidenceReview:
     ) -> dict[str, Any]:
         if self.submission is not None:
             raise ValueError("classification was already submitted")
-        leaves = {node.code or node.id for node in self.taxonomy.leaves()}
+        leaves = {node.code or node.id for node in self._taxonomy().leaves()}
         if selected_code != NO_FAILURE_CODE and selected_code not in leaves:
             raise ValueError(f"unknown taxonomy leaf code: {selected_code!r}")
         if not isinstance(rationale, str) or not rationale.strip():
@@ -1511,6 +1516,11 @@ class TaxonomyEvidenceReview:
             },
             {"accepted": True, "selected_code": selected_code},
         )
+
+    def _taxonomy(self) -> Taxonomy:
+        if self.taxonomy is None:
+            raise ValueError("taxonomy tools are unavailable for this evidence review")
+        return self.taxonomy
 
     def specs(self) -> list[tuple[str, str, dict[str, Any], Callable[..., dict[str, Any]]]]:
         string = {"type": "string"}
@@ -2306,6 +2316,11 @@ def _run_restricted_session(**kwargs: Any) -> dict[str, Any]:
     from autofa.util.cancellation import cancellable
 
     return asyncio.run(cancellable(_run_restricted_session_async(**kwargs)))
+
+
+# Public restricted-session primitives shared by rubric judges.
+json_object_schema = _schema
+run_restricted_session = _run_restricted_session
 
 
 async def _run_restricted_session_async(

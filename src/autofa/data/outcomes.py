@@ -10,6 +10,35 @@ from collections.abc import Mapping
 from typing import Any, Literal
 
 Outcome = Literal["pass", "fail", "unscored"]
+EvaluationOutcome = Literal["succeeded", "failed", "partial", "unknown"]
+
+
+def evaluation_outcome(row: Mapping[str, Any]) -> EvaluationOutcome:
+    """Return the evaluator-supplied task outcome without inventing a reward threshold."""
+    explicit = row.get("evaluation_outcome")
+    if isinstance(explicit, str):
+        normalized = explicit.strip().lower().replace("-", "_").replace(" ", "_")
+        aliases: dict[str, EvaluationOutcome] = {
+            "success": "succeeded",
+            "succeeded": "succeeded",
+            "pass": "succeeded",
+            "passed": "succeeded",
+            "failure": "failed",
+            "failed": "failed",
+            "fail": "failed",
+            "partial": "partial",
+            "partially_succeeded": "partial",
+            "unknown": "unknown",
+            "unscored": "unknown",
+        }
+        if normalized in aliases:
+            return aliases[normalized]
+    is_correct = row.get("is_correct")
+    if is_correct is True:
+        return "succeeded"
+    if is_correct is False:
+        return "failed"
+    return "unknown"
 
 
 def is_failure_reward(reward: Any) -> bool:

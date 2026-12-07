@@ -21,6 +21,10 @@ class ProviderError(RuntimeError):
     """A judge request failed or returned an invalid answer."""
 
 
+class ProviderAnswerError(ProviderError):
+    """A judge returned content that does not satisfy the answer contract."""
+
+
 def image_input_is_unsupported(error: ProviderError) -> bool:
     """Return whether an endpoint explicitly rejects image input."""
     cause = error.__cause__
@@ -113,15 +117,15 @@ def normalize_choice_response(
     """Validate answers and return them in the internal shape."""
     answers = data.get("answers")
     if not isinstance(answers, dict):
-        raise ProviderError("response is missing an answers object")
+        raise ProviderAnswerError("response is missing an answers object")
     missing = set(questions) - set(answers)
     if missing:
-        raise ProviderError(f"response omitted answers: {sorted(missing)}")
+        raise ProviderAnswerError(f"response omitted answers: {sorted(missing)}")
     normalized: dict[str, dict[str, Any]] = {}
     for question_id, question in questions.items():
         answer = answers[question_id]
         if not isinstance(answer, dict) or answer.get("type") != question.get("type"):
-            raise ProviderError(f"invalid answer type for {question_id!r}")
+            raise ProviderAnswerError(f"invalid answer type for {question_id!r}")
         normalized[question_id] = (
             _normalize_choice(question_id, answer, question.get("criteria"))
             if question.get("type") == "choice"
@@ -132,11 +136,11 @@ def normalize_choice_response(
 
 def _normalize_choice(question_id: str, answer: dict[str, Any], criteria: Any) -> dict[str, Any]:
     choice = answer.get("choice")
-    if not isinstance(criteria, dict) or choice not in criteria:
-        raise ProviderError(f"invalid Choice answer for {question_id!r}")
+    if not isinstance(criteria, dict) or not isinstance(choice, str) or choice not in criteria:
+        raise ProviderAnswerError(f"invalid Choice answer for {question_id!r}")
     rationale = answer.get("rationale")
     if not isinstance(rationale, str) or not rationale.strip():
-        raise ProviderError(f"Choice rationale for {question_id!r} must be text")
+        raise ProviderAnswerError(f"Choice rationale for {question_id!r} must be text")
     listed = answer.get("alternatives")
     listed = listed if isinstance(listed, list) else []
     alternatives = dict.fromkeys(
@@ -152,12 +156,12 @@ def _normalize_choice(question_id: str, answer: dict[str, Any], criteria: Any) -
 
 def _normalize_structured(question_id: str, answer: dict[str, Any], schema: Any) -> dict[str, Any]:
     if answer.get("type") != "structured" or not isinstance(answer.get("value"), dict):
-        raise ProviderError(f"invalid Structured answer for {question_id!r}")
+        raise ProviderAnswerError(f"invalid Structured answer for {question_id!r}")
     if not isinstance(schema, dict) or not schema:
-        raise ProviderError(f"structured question {question_id!r} has no schema")
+        raise ProviderAnswerError(f"structured question {question_id!r} has no schema")
     missing = set(schema) - set(answer["value"])
     if missing:
-        raise ProviderError(
+        raise ProviderAnswerError(
             f"Structured answer for {question_id!r} omitted fields: {sorted(missing)}"
         )
     _validate_schema_shape(answer["value"], schema, path=question_id)
@@ -168,17 +172,17 @@ def _validate_schema_shape(value: Any, schema: Any, *, path: str) -> None:
     """Validate required object and list fields."""
     if isinstance(schema, dict):
         if not isinstance(value, dict):
-            raise ProviderError(f"Structured answer field {path!r} must be an object")
+            raise ProviderAnswerError(f"Structured answer field {path!r} must be an object")
         missing = set(schema) - set(value)
         if missing:
-            raise ProviderError(
+            raise ProviderAnswerError(
                 f"Structured answer field {path!r} omitted fields: {sorted(missing)}"
             )
         for key, child_schema in schema.items():
             _validate_schema_shape(value[key], child_schema, path=f"{path}.{key}")
     elif isinstance(schema, list):
         if not isinstance(value, list):
-            raise ProviderError(f"Structured answer field {path!r} must be a list")
+            raise ProviderAnswerError(f"Structured answer field {path!r} must be a list")
         if schema:
             for index, item in enumerate(value):
                 _validate_schema_shape(item, schema[0], path=f"{path}[{index}]")
@@ -194,9 +198,9 @@ def _json_object(text: str) -> dict[str, Any]:
     try:
         data = json.loads(stripped)
     except json.JSONDecodeError as exc:
-        raise ProviderError(f"model response was not JSON: {exc}") from exc
+        raise ProviderAnswerError(f"model response was not JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise ProviderError("model response JSON must be an object")
+        raise ProviderAnswerError("model response JSON must be an object")
     return data
 
 
@@ -420,6 +424,8 @@ def _completion_content(completion: Any) -> str:
     choices = getattr(completion, "choices", None)
     if not choices:
         raise ProviderError("chat judge response is missing choices")
+    if getattr(choices[0], "finish_reason", None) == "length":
+        raise ProviderError("chat judge response was truncated at the output token limit")
     content = getattr(getattr(choices[0], "message", None), "content", None)
     if not isinstance(content, str) or not content.strip():
         raise ProviderError("chat judge response is missing message content")

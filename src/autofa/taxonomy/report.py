@@ -442,6 +442,12 @@ def _judge_configuration(row: dict[str, Any]) -> str:
     effort = str(judge.get("reasoning_effort") or "unspecified").strip()
     max_tokens = judge.get("max_tokens")
     max_tokens = str(max_tokens).strip() if max_tokens is not None else "unspecified"
+    window_max_characters = _window_max_characters(row)
+    window_max_characters = (
+        str(window_max_characters)
+        if window_max_characters is not None
+        else "unspecified"
+    )
     first_pass = _first_pass_method(row)
     first_pass_record = row.get("first_pass")
     first_pass_record = first_pass_record if isinstance(first_pass_record, dict) else {}
@@ -490,12 +496,24 @@ def _judge_configuration(row: dict[str, Any]) -> str:
     ).strip()
     return (
         f"{base};api={api};reasoning={effort};max_tokens={max_tokens};"
+        f"window_max_characters={window_max_characters};"
         f"first_pass={first_pass};first_pass_model={first_model};"
         f"first_pass_configuration={first_configuration or 'unspecified'}{first_agentic};"
         f"second_pass={second_pass};second_pass_model={second_model};"
         f"second_pass_configuration={judge.get('second_pass_configuration_sha256') or 'unspecified'}"
         f"{agentic};parent_configuration={parent_configuration};endpoint={endpoint}"
     )
+
+
+def _window_max_characters(row: dict[str, Any]) -> int | None:
+    digest_budget = row.get("digest_budget")
+    if not isinstance(digest_budget, dict):
+        return None
+    value = (
+        digest_budget.get("target_serialized_characters")
+        or digest_budget.get("max_serialized_characters")
+    )
+    return value if type(value) is int and value > 0 else None
 
 
 def _first_pass_method(row: dict[str, Any]) -> str:
@@ -595,17 +613,110 @@ def _judge_display_name(model: str | None) -> str:
     return " ".join(words)
 
 
+# Settings that may tell same-model judges apart, in display order.
+_JUDGE_NAME_SETTINGS = (
+    "reasoning",
+    "window_max_characters",
+    "first_pass",
+    "second_pass",
+    "first_pass_max_turns",
+    "second_pass_max_turns",
+    "first_pass_model",
+    "second_pass_model",
+    "api",
+    "max_tokens",
+    "endpoint",
+)
+
+
+def _configuration_settings(configuration: str) -> dict[str, str]:
+    current, marker, parent = configuration.partition(";parent_configuration=")
+    settings = dict(part.split("=", 1) for part in current.split(";")[1:] if "=" in part)
+    if marker:
+        _, endpoint_marker, endpoint = parent.rpartition(";endpoint=")
+        if endpoint_marker:
+            settings["endpoint"] = endpoint
+    return settings
+
+
+def _judge_setting_label(key: str, value: str, settings: dict[str, str]) -> str:
+    if key.endswith("_max_turns"):
+        prefix = key.removesuffix("_max_turns")
+        semantics = settings.get(f"{prefix}_budget_semantics")
+        unit = "calls" if semantics == "investigation_calls_v1" else "turns"
+        label = f"no {unit[:-1]} limit" if value == "unspecified" else f"{value} {unit}"
+        return label if key.startswith("first_pass") else f"review {label}"
+    if key.endswith("_model"):
+        return _judge_display_name(value)
+    if key == "reasoning":
+        return f"{value} reasoning"
+    if key in {"first_pass", "second_pass"}:
+        return f"{key.replace('_', ' ')} {value}"
+    if key == "max_tokens":
+        return f"{value} max tokens"
+    if key == "window_max_characters":
+        return f"{int(value):,} window chars" if value.isdigit() else f"{value} window chars"
+    return value
+
+
+def _judge_setting_identity(key: str, settings: dict[str, str]) -> tuple[str, ...]:
+    value = settings.get(key, "unspecified")
+    if key.endswith("_max_turns"):
+        prefix = key.removesuffix("_max_turns")
+        return value, settings.get(f"{prefix}_budget_semantics", "legacy_turns")
+    return (value,)
+
+
 def _judge_names(judgments: list[dict[str, Any]]) -> dict[str, str]:
-    """Name judge configurations without collisions."""
+    """Name judge configurations without collisions; full settings stay in provenance."""
     candidates: dict[str, Counter[tuple[Any, Any]]] = defaultdict(Counter)
+    semantics: dict[str, dict[str, str]] = defaultdict(dict)
     for item in judgments:
-        candidates[str(item["judge_configuration"])][
+        configuration = str(item["judge_configuration"])
+        candidates[configuration][
             (item.get("judge_model"), item.get("judge_reasoning_effort"))
         ] += 1
+        for key in ("first_pass_budget_semantics", "second_pass_budget_semantics"):
+            value = item.get(key)
+            if value and key not in semantics[configuration]:
+                semantics[configuration][key] = str(value)
     models = {config: counts.most_common(1)[0][0] for config, counts in candidates.items()}
     names = {config: _judge_display_name(model) for config, (model, _) in models.items()}
+    groups: dict[str, list[str]] = defaultdict(list)
+    for config, name in names.items():
+        groups[name].append(config)
+    for name, configs in groups.items():
+        if len(configs) == 1:
+            continue
+        settings = {
+            config: {**_configuration_settings(config), **semantics[config]}
+            for config in configs
+        }
+        differing = [
+            key
+            for key in _JUDGE_NAME_SETTINGS
+            if len({_judge_setting_identity(key, values) for values in settings.values()}) > 1
+        ]
+        for config in configs:
+            details = [
+                _judge_setting_label(
+                    key, settings[config].get(key, "unspecified"), settings[config]
+                )
+                for key in differing
+            ]
+            if details:
+                names[config] = f"{name} ({', '.join(details)})"
     counts = Counter(names.values())
-    return {config: name if counts[name] == 1 else config for config, name in names.items()}
+    used = {name for name, count in counts.items() if count == 1}
+    for config in sorted(names):
+        name = names[config]
+        if counts[name] > 1:
+            suffix = 1
+            while f"{name} #{suffix}" in used:
+                suffix += 1
+            names[config] = f"{name} #{suffix}"
+            used.add(names[config])
+    return names
 
 
 def _judge_details(
@@ -655,6 +766,13 @@ def _judge_details(
                         str(item["judge_max_tokens"])
                         for item in items
                         if item.get("judge_max_tokens") is not None
+                    }
+                ),
+                "window_max_characters": sorted(
+                    {
+                        str(item["window_max_characters"])
+                        for item in items
+                        if item.get("window_max_characters") is not None
                     }
                 ),
                 "first_pass": sorted(
@@ -791,7 +909,9 @@ def _compact_record(row: dict[str, Any]) -> dict[str, Any]:
     first_pass_receipts = (
         first_pass_receipts if isinstance(first_pass_receipts, dict) else {}
     )
+    first_pass_method = _first_pass_method(row)
     second_pass_method = _second_pass_method(row)
+    window_max_characters = _window_max_characters(row)
     compatibility_verified = bool(taxonomy_sha256 and protocol_version)
     taxonomy_sha256 = str(taxonomy_sha256 or f"unverified:{input_identity}")
     protocol_version = str(protocol_version or f"unverified:{input_identity}")
@@ -835,13 +955,19 @@ def _compact_record(row: dict[str, Any]) -> dict[str, Any]:
         "judge_base_url": judge.get("base_url"),
         "judge_reasoning_effort": judge.get("reasoning_effort"),
         "judge_max_tokens": judge.get("max_tokens"),
+        "window_max_characters": (
+            window_max_characters
+            if "llm" in {first_pass_method, second_pass_method}
+            else None
+        ),
         "judge_timeout_seconds": judge.get("timeout_seconds"),
-        "first_pass_method": _first_pass_method(row),
+        "first_pass_method": first_pass_method,
         "first_pass_model": (
             first_pass.get("requested_model")
             or first_pass.get("model")
             or first_pass_receipts.get("model")
         ),
+        "first_pass_budget_semantics": first_pass_receipts.get("tool_budget_semantics"),
         "second_pass_method": second_pass_method,
         "second_pass_harness": second_pass_receipts.get("harness"),
         "second_pass_model": (
@@ -852,6 +978,9 @@ def _compact_record(row: dict[str, Any]) -> dict[str, Any]:
                 if second_pass_method not in {None, "off"}
                 else None
             )
+        ),
+        "second_pass_budget_semantics": second_pass_receipts.get("tool_budget_semantics") or (
+            judge.get("tool_budget_semantics") if second_pass_method == "agentic" else None
         ),
         "second_pass_max_turns": _agentic_review_limit(second_pass_receipts),
         "judge_configuration": _judge_configuration(row),
@@ -1052,6 +1181,24 @@ def classification_judge_views(
     }
 
 
+def resolve_classification_judge_view(
+    rows: list[dict[str, Any]],
+    selector: str,
+    *,
+    include_review_failed: bool = False,
+) -> str:
+    """Resolve a display label or stable exact configuration selector."""
+    views = classification_judge_views(
+        rows,
+        include_review_failed=include_review_failed,
+    )
+    if selector in views:
+        return views[selector]
+    if selector in views.values():
+        return selector
+    raise ValueError(f"Unknown taxonomy judge view: {selector}")
+
+
 def aggregate_classification_rows(
     rows: list[dict[str, Any]],
     *,
@@ -1066,14 +1213,11 @@ def aggregate_classification_rows(
         or include_review_failed and row.get("status") == "review_failed"
     ]
     if judge_view is not None:
-        views = classification_judge_views(
+        configuration = resolve_classification_judge_view(
             rows,
+            judge_view,
             include_review_failed=include_review_failed,
         )
-        try:
-            configuration = views[judge_view]
-        except KeyError:
-            raise ValueError(f"Unknown taxonomy judge view: {judge_view}") from None
         cases = [
             case for case in cases
             if str(case["judge_configuration"]) == configuration
@@ -1314,6 +1458,7 @@ function configSettings(j){
   const reasoning=j.reasoning_efforts.filter(value=>value!=='endpoint_default');
   if(reasoning.length)parts.push(`reasoning ${reasoning.map(words).join(', ')}`);
   if(j.max_tokens.length)parts.push(`max output ${j.max_tokens.join(', ')}`);
+  if((j.window_max_characters||[]).length)parts.push(`window ${j.window_max_characters.map(value=>{const n=Number(value);return Number.isFinite(n)?n.toLocaleString():value}).join(', ')} chars`);
   if(j.first_pass.length)parts.push(`first pass ${j.first_pass.map(words).join(', ')}`);
   if(j.second_pass.length)parts.push(`second pass ${j.second_pass.map(words).join(', ')}`);
   if(j.second_pass_harnesses.length)parts.push(`review harness ${j.second_pass_harnesses.map(words).join(', ')}`);
@@ -1650,6 +1795,42 @@ def _report_error(error: Any) -> str:
     return text if len(text) <= 500 else f"{text[:499]}…"
 
 
+def apply_classification_manifest(
+    row: dict[str, Any],
+    document: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Fill configuration omitted from JSONL records using their sibling manifest."""
+    taxonomy_configuration = document.get("taxonomy") if document else None
+    if isinstance(taxonomy_configuration, dict):
+        configured_first_pass = taxonomy_configuration.get("first_pass")
+        if configured_first_pass in {"llm", "agentic"}:
+            row["_first_pass_method"] = configured_first_pass
+        configured_second_pass = taxonomy_configuration.get("second_pass")
+        if configured_second_pass in {"off", "llm", "agentic"}:
+            row["_second_pass_method"] = configured_second_pass
+    configured_judge = document.get("judge") if document else None
+    if not isinstance(configured_judge, dict):
+        return row
+    judge = row.setdefault("judge", {})
+    if not isinstance(judge, dict):
+        return row
+    if not judge.get("model"):
+        judge.setdefault("requested_model", configured_judge.get("model"))
+    for key in (
+        "provider",
+        "base_url",
+        "api",
+        "reasoning_effort",
+        "max_tokens",
+        "timeout_seconds",
+        "harness",
+        "configured_max_turns",
+    ):
+        if key not in judge:
+            judge[key] = configured_judge.get(key)
+    return row
+
+
 def build_report(
     paths: Sequence[Path | str],
     *,
@@ -1663,34 +1844,7 @@ def build_report(
         document = documents.get(str(row.get("_input_path") or ""))
         run_id = str((row.get("source") or {}).get("run_id") or "")
         row["_viewer_reference"] = _viewer_reference(run_id, document, viewer_override)
-        taxonomy_configuration = document.get("taxonomy") if document else None
-        if isinstance(taxonomy_configuration, dict):
-            configured_first_pass = taxonomy_configuration.get("first_pass")
-            if configured_first_pass in {"llm", "agentic"}:
-                row["_first_pass_method"] = configured_first_pass
-            configured_second_pass = taxonomy_configuration.get("second_pass")
-            if configured_second_pass in {"off", "llm", "agentic"}:
-                row["_second_pass_method"] = configured_second_pass
-        configured_judge = document.get("judge") if document else None
-        if not isinstance(configured_judge, dict):
-            continue
-        judge = row.setdefault("judge", {})
-        if not isinstance(judge, dict):
-            continue
-        if not judge.get("model"):
-            judge.setdefault("requested_model", configured_judge.get("model"))
-        for key in (
-            "provider",
-            "base_url",
-            "api",
-            "reasoning_effort",
-            "max_tokens",
-            "timeout_seconds",
-            "harness",
-            "configured_max_turns",
-        ):
-            if key not in judge:
-                judge[key] = configured_judge.get(key)
+        apply_classification_manifest(row, document)
     taxonomy_path = Path(taxonomy) if taxonomy else DEFAULT_TAXONOMY_PATH
     taxonomy_hash = _taxonomy_sha256(taxonomy_path)
     result_taxonomy_hashes = sorted(

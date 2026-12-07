@@ -8,7 +8,10 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from tools.check_dco import has_author_signoff, validate_pages
 from tools.check_license_headers import header_errors, needs_header
@@ -81,6 +84,92 @@ def test_dco_exempts_only_commits_github_attributes_to_the_named_bot():
         "c0c0c0c0c0c0: missing the commit author's DCO Signed-off-by trailer"]
     assert validate_pages([[same_login_user]], 1, "dependabot[bot]")
     assert validate_pages([[unattributed]], 1, "dependabot[bot]")
+
+
+@pytest.fixture
+def dco_repository(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "--initial-branch=main")
+    git("config", "user.name", "Example Author")
+    git("config", "user.email", "author@example.com")
+    git("config", "commit.gpgsign", "false")
+    git("config", "core.hooksPath", str(tmp_path / "no-hooks"))
+    (tmp_path / "shared.txt").write_text("original\n")
+    git("add", ".")
+    git("commit", "-m", "Initial base")
+
+    def item(ref):
+        return {
+            "sha": git("rev-parse", ref),
+            "parents": [{"sha": sha} for sha in git("show", "-s", "--format=%P", ref).split()],
+            "commit": {
+                "author": {"email": "author@example.com"},
+                "message": git("show", "-s", "--format=%B", ref),
+                "tree": {"sha": git("rev-parse", f"{ref}^{{tree}}")},
+            },
+        }
+
+    return tmp_path, git, item
+
+
+def test_dco_accepts_clean_base_updates_but_checks_every_added_commit(dco_repository):
+    root, git, item = dco_repository
+    initial = git("rev-parse", "HEAD")
+    git("checkout", "-b", "topic")
+    (root / "feature.txt").write_text("feature\n")
+    git("add", ".")
+    git("commit", "-s", "-m", "Signed feature")
+    feature = item("HEAD")
+    git("checkout", "main")
+    (root / "base.txt").write_text("base update\n")
+    git("add", ".")
+    git("commit", "-m", "Base update")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "topic")
+    git("merge", "--no-ff", "--no-edit", "main")
+    merged = item("HEAD")
+    assert validate_pages([[feature, merged]], 2)  # No exemption without a known base.
+    assert validate_pages([[feature, merged]], 2, base_ref=base) == []
+    assert validate_pages([[feature, merged]], 2, base_ref=initial)
+    assert validate_pages([[feature, merged]], 2, base_ref="missing-ref")
+    assert validate_pages([[merged]], 2, base_ref=base)  # Still reject incomplete pagination.
+
+    (root / "unsigned.txt").write_text("unsigned edit\n")
+    git("add", ".")
+    git("commit", "-m", "Unsigned edit")
+    unsigned = item("HEAD")
+    assert validate_pages([[feature, merged], [unsigned]], 3, base_ref=base) == [
+        f"{unsigned['sha'][:12]}: missing the commit author's DCO Signed-off-by trailer"]
+
+    # Adding an edit while amending a clean merge also needs a sign-off.
+    git("reset", "--soft", merged["sha"])
+    git("commit", "--amend", "--no-edit")
+    assert validate_pages([[feature, item("HEAD")]], 2, base_ref=base)
+
+
+def test_dco_requires_signoff_for_merge_conflict_resolutions(dco_repository):
+    root, git, item = dco_repository
+    git("checkout", "-b", "topic")
+    (root / "shared.txt").write_text("feature change\n")
+    git("commit", "-a", "-s", "-m", "Signed feature")
+    feature = item("HEAD")
+    git("checkout", "main")
+    (root / "shared.txt").write_text("base change\n")
+    git("commit", "-a", "-m", "Base update")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "topic")
+    with pytest.raises(subprocess.CalledProcessError):
+        git("merge", "--no-ff", "--no-edit", "main")
+    (root / "shared.txt").write_text("resolved conflict\n")
+    git("add", ".")
+    git("commit", "--no-edit")
+    assert validate_pages([[feature, item("HEAD")]], 2, base_ref=base)
+    git("commit", "--amend", "--no-edit", "-s")
+    assert validate_pages([[feature, item("HEAD")]], 2, base_ref=base) == []
 
 
 def test_header_exemptions_do_not_cover_source_or_fixtures():

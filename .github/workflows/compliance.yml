@@ -31,23 +31,27 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Check contribution sign-offs
         if: github.event_name == 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           metadata="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
             --jq '[.author_association, .commits, .user.login, .user.type,
                    (.head.repo.full_name // "")] | @tsv')"
           IFS=$'\t' read -r association expected_count author author_type head_repo <<< "$metadata"
           echo "GitHub author association: $association"
-          dco_args=(--expected-count "$expected_count")
+          dco_args=(--expected-count "$expected_count" --base-ref "$BASE_SHA")
           # Dependabot signs off as support@github.com, not as its commit author, so its
           # commits cannot pass the author check. Only Dependabot can open a pull request
           # as dependabot[bot]; with its branch in this repository, only maintainers can add
-          # commits, and theirs still need a sign-off.
+          # commits. Added edits still need a sign-off; clean base updates need none.
           if [[ "$author" == "dependabot[bot]" && "$author_type" == "Bot" \
                 && "$head_repo" == "$GITHUB_REPOSITORY" ]]; then
             dco_args+=(--exempt-bot "dependabot[bot]")

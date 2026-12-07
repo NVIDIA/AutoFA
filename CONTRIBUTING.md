@@ -98,7 +98,11 @@ private membership either make it public or sign off their commits.
 Dependabot's version-update pull requests need no sign-off for the commits GitHub
 attributes to `dependabot[bot]`: its trailer names `support@github.com` rather than its
 commit author, and only Dependabot can open such a pull request from a branch in this
-repository. Any other commit added to one still needs its author's sign-off.
+repository. Other commits added to one need their authors' sign-offs, except for
+the clean base updates described below.
+Clean merges that update a PR from its base branch need no additional sign-off:
+the check reproduces the merge and verifies that its tree contains no new edits.
+Merges with conflict resolutions or other edits still need the author's sign-off.
 Maintainers also review contribution provenance, including third-party work submitted through an
 NVIDIA contributor's pull request. NVIDIA contributors follow the applicable
 internal IP review process.

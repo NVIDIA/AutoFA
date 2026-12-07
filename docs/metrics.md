@@ -15,6 +15,8 @@ When AutoFA scores a detector, pay attention to these:
 | **Normalized precision** (`ppv@π₀`) | Precision standardized at fail rate π₀=0.30 (fairer across corpora) |
 | **Detector adherence** (`behavior_purity`) | Reviewed support for the full claim under the selected judge policy |
 
+Normalized precision is unavailable — not zero — when the scored population (or parent subset, for explainers) has no failures or no passes, because FPR or recall cannot be measured without both outcome classes.
+
 Adherence review has no minimum **Coverage** or distinct-task count. A precise narrow
 detector can receive a review even below 1% Coverage or five matched failed tasks.
 Final reports retain scored detectors at their actual grade. CLI **Flagged**

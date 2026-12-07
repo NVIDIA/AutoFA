@@ -232,10 +232,12 @@ def _build_tree(library: FunctionLibrary, *, top_x: int | None = None,
             bar = _purity_bar(purity, high=high)
             tag = "● HIGH" if high else ("✗ LOW" if purity < 0.5 else "◐ MID")
             detail = f"{tag}  {bar}  precision={purity:.0%} fail"
+            ppv = b.get("ppv_at_pi0")
+            ppv_txt = f"{float(ppv):.2f}" if ppv is not None else "—"
             extra = (
                 f"  n={b.get('n')} n_fail={b.get('n_fail')}  "
                 f"rec={float(b.get('recall') or 0):.2f}  "
-                f"ppv@π₀={float(b.get('ppv_at_pi0') or 0):.2f}"
+                f"ppv@π₀={ppv_txt}"
             )
             b_node = _Node(
                 kind="bucket",

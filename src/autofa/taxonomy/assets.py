@@ -106,13 +106,15 @@ def task_input_indexes(
     return selected[:MAX_ASSET_REQUESTS]
 
 
-def asset_request_question() -> dict[str, Any]:
+def asset_request_question(
+    purpose: str = "classify the failure causally",
+) -> dict[str, Any]:
     """Structured request used by a text pass before any visual bytes are fetched."""
     return {
         "type": "structured",
         "instructions": (
-            "Request only visual artifacts whose contents are necessary to classify the "
-            "failure causally. Use the exact artifact_idx from available_assets and a 1-based "
+            f"Request only visual artifacts whose contents are necessary to {purpose}. "
+            "Use the exact artifact_idx from available_assets and a 1-based "
             "page. Do not request an artifact already listed in asset_investigation. Return an "
             "empty requests list when the visible evidence is sufficient or after all needed "
             "assets have been supplied. Briefly state why each requested asset is necessary."

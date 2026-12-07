@@ -1037,6 +1037,46 @@ def test_unknown_codex_auth_is_rejected(tmp_path, monkeypatch):
         load_config()
 
 
+def test_detector_rubric_paths_resolve_beside_config(tmp_path, monkeypatch):
+    config_path = tmp_path / "profile" / "autofa.toml"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        'detector_rubrics = { OWN-SAT = "rubrics/persistence.md" }\n'
+        'detector_rubric_versions = { OWN-SAT = "v1" }\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AUTOFA_CONFIG", str(config_path))
+
+    cfg = load_config()
+
+    assert cfg.detector_rubrics == {
+        "OWN-SAT": str((config_path.parent / "rubrics/persistence.md").resolve())
+    }
+    assert cfg.detector_rubric_versions == {"OWN-SAT": "v1"}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("detector_rubrics", '["not", "a", "table"]'),
+        ("detector_rubrics", '{ "" = "path.md" }'),
+        ("detector_rubric_versions", '{ OWN-SAT = "" }'),
+    ],
+)
+def test_detector_rubric_config_requires_nonblank_string_mappings(
+    tmp_path,
+    monkeypatch,
+    field,
+    value,
+):
+    config_path = tmp_path / "autofa.toml"
+    config_path.write_text(f"{field} = {value}\n", encoding="utf-8")
+    monkeypatch.setenv("AUTOFA_CONFIG", str(config_path))
+
+    with pytest.raises(ValueError, match=field):
+        load_config()
+
+
 @pytest.mark.parametrize("field", ["harness", "behavior_judge_harness"])
 def test_unknown_harness_configuration_is_rejected(tmp_path, monkeypatch, field):
     monkeypatch.setenv("AUTOFA_CONFIG", str(tmp_path / "autofa.toml"))

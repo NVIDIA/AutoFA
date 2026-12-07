@@ -21,6 +21,7 @@ from autofa.metrics.verdicts import (
     extract_metrics,
     extract_report_metrics,
     format_flagged,
+    format_metrics_line,
     verdict_for_scores,
 )
 from autofa.objectives import apply_preset
@@ -291,3 +292,26 @@ def test_cli_matches_report_for_stale_reviews_pending_scores_and_parent_scope(
     assert shown == expected == ["conditional", "ready", "stale", "pending"]
     assert "Coverage within parent=90.0%" in Text.from_markup(snapshot["lines"][0]).plain
     assert library.to_dict() == before
+
+
+def test_metrics_line_omits_unavailable_within_parent_fpr():
+    """An explicitly unavailable within-parent FPR must not fall back to the corpus rate.
+
+    Corpus cells (8,2,2,8) give fpr=0.2 while parent cells (8,0,2,0) have no
+    measurable FPR, so the explainer line must omit the rate rather than show
+    the corpus value for the parent stratum.
+    """
+    scores = {
+        "evaluated": True, "n_scored": 20,
+        "within_parent": True,
+        "fpr": 0.2, "within_fpr": None,
+        "recall": 0.8, "within_recall": 0.8,
+        "ppv_at_pi0": 0.5, "within_ppv_at_pi0": None,
+        "precision": 0.8, "n_flagged": 10, "within_n_flagged": 10,
+    }
+    assert "fpr=" not in format_metrics_line(scores)
+    # A valid within-parent rate is still shown.
+    assert "fpr=0.100" in format_metrics_line({**scores, "within_fpr": 0.1})
+    # Legacy scores without the key keep the corpus FPR.
+    legacy = {k: v for k, v in scores.items() if k != "within_fpr"}
+    assert "fpr=0.200" in format_metrics_line(legacy)

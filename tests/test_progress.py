@@ -111,6 +111,24 @@ def _two_item_runtime(source, run_id):
     return rt, fn
 
 
+def _panel_runtime(tmp_path, monkeypatch, items, functions, run_id):
+    """Runtime over explicit items/functions for direct ``_evaluate_streaming`` calls.
+
+    Mirrors ``support.evaluation._runtime``: the within-parent call runs the
+    parent without an explicit field policy, which loads the ambient config,
+    so AUTOFA_HOME stays unset and only the runs root is redirected.
+    """
+    monkeypatch.setattr("autofa.config.runs_root", lambda: tmp_path / "runs")
+    monkeypatch.setattr(tools_eval, "_llm_adapter", lambda: None)
+    rt = Runtime(
+        dataset=_FakeEvalDataset(items),
+        library=FunctionLibrary(model_id="m", functions=list(functions)),
+        run=RunConfig(run_id=run_id, parquet_paths=[], model_id="m"), config=Config(),
+    )
+    set_runtime(rt)
+    return rt
+
+
 @pytest.mark.parametrize("limit, broken, complete", [(None, False, True), (1, False, False),
                                                   (None, True, False)])
 def test_evaluation_records_completeness_for_stopping(
@@ -146,6 +164,72 @@ def test_unavailable_task_inventory_marks_breadth_unavailable_without_failing(
     assert scores["task_recall_scope"] == "unavailable"
     assert "source index missing" in scores["task_recall_reason"]
     assert scores["search_panel"]["available"] is False
+
+
+_NEVER_FIRES = "def {name}(item, llm_client=None):\n    return False\n"
+_ALWAYS_FIRES = "def {name}(item, llm_client=None):\n    return True\n"
+_FAIL_A = {"_item_id": "a", "is_correct": False}
+_FAIL_B = {"_item_id": "b", "is_correct": False}
+_PASS_C = {"_item_id": "c", "is_correct": True}
+
+
+def test_streaming_no_primary_bucket_reports_unavailable_ppv_without_passes(
+    tmp_path, monkeypatch,
+):
+    """A detector that never fires has no primary bucket; the fallback scores
+    must report normalized precision as unavailable when no passes were
+    evaluated, not the old placeholder 0.0."""
+    fn = FeatureFunction(name="candidate", description="d",
+                         source=_NEVER_FIRES.format(name="candidate"))
+    _panel_runtime(tmp_path, monkeypatch, [_FAIL_A, _FAIL_B], [fn], "no-primary-no-pass")
+    assert tools_eval._evaluate_streaming([fn], chunk_size=2)["ok"]
+    assert fn.scores["errors"] == 0  # the None must not come from an errored run
+    assert fn.scores["bucket"] == "positive"  # the synthetic fallback bucket
+    assert fn.scores["ppv_at_pi0"] is None
+
+
+def test_streaming_no_primary_bucket_keeps_zero_ppv_with_both_classes(
+    tmp_path, monkeypatch,
+):
+    fn = FeatureFunction(name="candidate", description="d",
+                         source=_NEVER_FIRES.format(name="candidate"))
+    _panel_runtime(tmp_path, monkeypatch, [_FAIL_A, _PASS_C], [fn], "no-primary-two-class")
+    assert tools_eval._evaluate_streaming([fn], chunk_size=2)["ok"]
+    assert fn.scores["ppv_at_pi0"] == 0.0
+
+
+def test_streaming_within_no_primary_bucket_reports_unavailable_ppv_without_passes(
+    tmp_path, monkeypatch,
+):
+    """Same fallback inside a parent: the child never fires within the parent
+    and the within panel holds failures only, so within-parent normalized
+    precision is unavailable rather than 0.0."""
+    parent = FeatureFunction(name="parent", description="d",
+                             source=_ALWAYS_FIRES.format(name="parent"))
+    child = FeatureFunction(name="child", description="d",
+                            source=_NEVER_FIRES.format(name="child"))
+    _panel_runtime(tmp_path, monkeypatch, [_FAIL_A, _FAIL_B], [parent, child],
+                   "within-no-primary-no-pass")
+    assert tools_eval._evaluate_streaming([child], chunk_size=2, within="parent")["ok"]
+    assert child.scores["parent_errors"] == 0
+    assert child.scores["within_errors"] == 0  # nor from an errored child
+    assert child.scores["within_n"] == 2
+    assert child.scores["within_ppv_at_pi0"] is None
+
+
+def test_streaming_within_no_primary_bucket_keeps_zero_ppv_with_both_classes(
+    tmp_path, monkeypatch,
+):
+    parent = FeatureFunction(name="parent", description="d",
+                             source=_ALWAYS_FIRES.format(name="parent"))
+    child = FeatureFunction(name="child", description="d",
+                            source=_NEVER_FIRES.format(name="child"))
+    _panel_runtime(tmp_path, monkeypatch, [_FAIL_A, _PASS_C], [parent, child],
+                   "within-no-primary-two-class")
+    assert tools_eval._evaluate_streaming([child], chunk_size=2, within="parent")["ok"]
+    assert child.scores["parent_errors"] == 0
+    assert child.scores["within_n"] == 2
+    assert child.scores["within_ppv_at_pi0"] == 0.0
 
 
 def test_partial_eval_frontier_uses_full_library(tmp_path, monkeypatch):

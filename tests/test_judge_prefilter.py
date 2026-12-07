@@ -12,7 +12,7 @@ from autofa.core.library import FeatureFunction, FunctionLibrary
 from autofa.mcp import tools_eval, tools_library
 from autofa.metrics import claude_judge
 from autofa.metrics.association import contingency
-from autofa.metrics.judge_prefilter import judge_prefilter
+from autofa.metrics.judge_prefilter import failure_coverage_eligibility, judge_prefilter
 from autofa.metrics.verdicts import (
     behavior_validation,
     resolved_behavior_purity,
@@ -146,6 +146,84 @@ def test_missing_metrics_or_limited_evaluation_bounds_never_skip(sampled, key):
 @pytest.mark.parametrize("cells", [(0, 40, 0, 60), (20, 0, 80, 0)])
 def test_single_label_class_cannot_establish_association(cells):
     assert judge_prefilter(evaluated(*cells))["status"] == "inconclusive"
+
+
+def test_failure_coverage_eligibility_passes_with_both_classes_present():
+    result = failure_coverage_eligibility(evaluated(8, 2, 2, 8))
+    assert result["status"] == "pass"
+
+
+def test_missing_pass_class_eligibility_accepts_expected_unavailable_rates():
+    """With no evaluated successes, FPR and normalized precision are unavailable
+    (None), not the old fabricated 0.0 / 0.30. That unavailability is expected
+    when a scope has no passes, so eligibility accepts the rates as usable
+    global measurements; the prefilter still defers, because an association
+    decision needs both outcome classes.
+    """
+    scores = evaluated(10, 0, 0, 0)
+    assert scores["fpr"] is None and scores["ppv_at_pi0"] is None
+    result = failure_coverage_eligibility(scores)
+    assert result["status"] == "pass"
+    decision = judge_prefilter(scores)
+    assert decision["status"] == "inconclusive"
+    assert decision["reason"] == "Association metrics are missing for the evaluated scope."
+
+
+def test_zero_fire_census_without_passes_skips():
+    """A zero-fire full census over a failures-only population skips as
+    no_fires: with no passes in scope, the unavailable FPR / normalized
+    precision is expected, not malformed, so eligibility accepts it and the
+    prefilter reaches the no-fires skip instead of deferring.
+    """
+    scores = evaluated(0, 0, 10, 0)
+    assert scores["fpr"] is None and scores["ppv_at_pi0"] is None
+    assert scores["n_flagged"] == 0
+    decision = judge_prefilter(scores)
+    assert decision["status"] == "skip"
+    assert decision["criteria"] == ["no_fires"]
+
+
+def test_nan_rate_is_malformed_even_when_the_scope_has_no_passes():
+    """An invalid rate is never exempted by the missing-class rule: a NaN
+    FPR in a failures-only census must stay inconclusive, while the
+    explicitly unavailable (None) rate still skips as no_fires.
+    """
+    nan_scores = evaluated(0, 0, 10, 0, fpr=float("nan"))
+    assert judge_prefilter(nan_scores)["status"] == "inconclusive"
+    assert failure_coverage_eligibility(nan_scores)["status"] == "inconclusive"
+    none_scores = evaluated(0, 0, 10, 0, fpr=None)
+    assert judge_prefilter(none_scores)["status"] == "skip"
+    assert judge_prefilter(none_scores)["criteria"] == ["no_fires"]
+    assert failure_coverage_eligibility(none_scores)["status"] == "pass"
+
+
+def test_zero_fire_census_within_parent_without_passes_skips():
+    """The within-parent twin of the zero-fire census change above: the child
+    never fires inside a failures-only parent subset, so the within-parent
+    rates are unavailable but expected, and the prefilter skips as no_fires
+    instead of deferring.
+    """
+    subset = contingency(0, 0, 10, 0)
+    scores = evaluated(
+        within_parent="parent", within_n=10, within_n_flagged=0,
+        within_a=0, within_b=0, within_c=10, within_d=0,
+        within_recall=subset["recall"], within_fpr=subset["fpr"],
+        within_ppv_at_pi0=subset["ppv_at_pi0"],
+    )
+    assert scores["within_fpr"] is None and scores["within_ppv_at_pi0"] is None
+    decision = judge_prefilter(scores)
+    assert decision["status"] == "skip"
+    assert decision["criteria"] == ["no_fires"]
+    # The within-parent twin of the NaN rule: an invalid within-parent rate
+    # is malformed, not exempted, even in a failures-only parent subset.
+    nan_subset = evaluated(
+        within_parent="parent", within_n=10, within_n_flagged=0,
+        within_a=0, within_b=0, within_c=10, within_d=0,
+        within_recall=subset["recall"], within_fpr=float("nan"),
+        within_ppv_at_pi0=None,
+    )
+    assert judge_prefilter(nan_subset)["status"] == "inconclusive"
+    assert failure_coverage_eligibility(nan_subset)["status"] == "inconclusive"
 
 
 def test_explainer_uses_within_zero_and_does_not_fall_back_to_global_rates():

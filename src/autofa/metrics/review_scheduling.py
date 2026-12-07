@@ -78,7 +78,7 @@ def automatic_review_schedule(scores: dict[str, Any] | None) -> dict[str, Any]:
     coverage_key = ("within_recall"
                     if explains and s.get("within_recall") is not None else "recall")
     precision_key = ("within_ppv_at_pi0"
-                     if explains and s.get("within_ppv_at_pi0") is not None else "ppv_at_pi0")
+                     if explains and "within_ppv_at_pi0" in s else "ppv_at_pi0")
     coverage, precision = _rate(s.get(coverage_key)), _rate(s.get(precision_key))
     try:
         support = task_support_assessment(s)

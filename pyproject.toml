@@ -85,7 +85,7 @@ autofa = "autofa.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-autofa = ["py.typed", "defaults.toml", "estimate_baselines.json", "taxonomy/versions/*.json", "skills/*/*.md", "preflight/*/*.md"]
+autofa = ["py.typed", "defaults.toml", "estimate_baselines.json", "taxonomy/versions/*.json", "detectors/rubrics/*.md", "skills/*/*.md", "preflight/*/*.md"]
 autofa_library_server = ["templates/*.html", "static/*.js", "static/*.css"]
 evalrdl_trace = ["static/*"]
 evalrdl_readers = ["core/*.md"]

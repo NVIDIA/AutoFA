@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from copy import deepcopy
 from typing import Any
@@ -94,6 +95,7 @@ def prepare_rollout(
     *,
     run_id: str,
     max_serialized_characters: int = DEFAULT_JUDGEMENT_CHARACTER_BUDGET,
+    retain_trace_only_source: bool = False,
 ) -> dict[str, Any]:
     """Build cache-ready evidence for one prepared dataset row without calling a judge."""
     task_id, repeat = str(item["problem_id"]), int(item["run_idx"])
@@ -175,6 +177,8 @@ def prepare_rollout(
         }
         fallback_compaction = False
         digest = build_trace_digest(**digest_args, compact_to_fit=False)
+        if retain_trace_only_source:
+            row["trace_only_incident_source"] = _rollout_incident(rollout, digest)
         try:
             windows = (
                 build_trace_judgement_windows(
@@ -247,7 +251,9 @@ def classify_prepared(
     }
     if parent is not None:
         row["parent_classification"] = {
-            "record_sha256": classification_sha256(parent),
+            "record_sha256": str(
+                parent.get("_record_sha256") or classification_sha256(parent)
+            ),
             "results_path": parent.get("_results_path"),
             "incident_id": parent.get("incident_id"),
             "selected_code": parent.get("selected_code"),
@@ -373,11 +379,31 @@ def _trace_resources(execution: dict[str, Any]) -> dict[str, list[Any]]:
         "prompt_summaries",
     )
     return {
-        name: list(values)
+        name: _unique_prompt_messages(values) if name == "prompt_messages" else list(values)
         for name in names
         for values in [execution.get(name)]
         if isinstance(values, list) and values
     }
+
+
+def _unique_prompt_messages(rows: list[Any]) -> list[Any]:
+    """Collapse resent message items whose only difference is a request-local ID."""
+    seen: set[str] = set()
+    kept = []
+    for row in rows:
+        message = decode_container(row.get("msg_json")) if isinstance(row, dict) else None
+        if (
+            isinstance(message, dict)
+            and message.get("type") == "message"
+            and isinstance(message.get("id"), str)
+        ):
+            body = {key: value for key, value in message.items() if key != "id"}
+            identity = json.dumps((row.get("agent_ref"), body), sort_keys=True)
+            if identity in seen:
+                continue
+            seen.add(identity)
+        kept.append(row)
+    return kept
 
 
 def _rollout_incident(rollout: dict[str, Any], digest: dict[str, Any]) -> dict[str, Any]:

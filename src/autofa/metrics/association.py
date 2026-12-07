@@ -95,10 +95,12 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
     n_pass = b_f + d_f
     n_flagged = a_f + b_f
     sens = a_f / n_fail if n_fail else 0.0
-    spec = d_f / n_pass if n_pass else 0.0
-    fpr = b_f / n_pass if n_pass else 0.0
-    denom = sens * REFERENCE_PI0 + (1.0 - spec) * (1.0 - REFERENCE_PI0)
-    ppv_at_pi0 = (sens * REFERENCE_PI0 / denom) if denom > 0 else 0.0
+    spec = d_f / n_pass if n_pass else None
+    fpr = b_f / n_pass if n_pass else None
+    ppv_at_pi0 = None
+    if n_fail > 0 and spec is not None:
+        denom = sens * REFERENCE_PI0 + (1.0 - spec) * (1.0 - REFERENCE_PI0)
+        ppv_at_pi0 = (sens * REFERENCE_PI0 / denom) if denom > 0 else 0.0
     raw_ppv = a_f / n_flagged if n_flagged else 0.0
 
     # Haldane-Anscombe / Firth point estimate for OR (principled under separation).
@@ -142,12 +144,12 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
         "pct_caught": float(n_flagged / n) if n else 0.0,
         "recall": float(sens),
         "sensitivity": float(sens),
-        "specificity": float(spec),
-        "fpr": float(fpr),
+        "specificity": spec,
+        "fpr": fpr,
         # Standardized precision at π₀=0.30 — NOT raw corpus PPV.
-        "ppv_at_pi0": float(ppv_at_pi0),
+        "ppv_at_pi0": ppv_at_pi0,
         "raw_ppv": float(raw_ppv),
-        "youden_j": float(sens + spec - 1.0),
+        "youden_j": (sens + spec - 1.0) if n_fail > 0 and spec is not None else None,
         "odds_ratio": odds_ratio,
         "or_ci_low": or_ci_low,
         "or_ci_high": or_ci_high,
@@ -156,7 +158,7 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
         "fpr_ci_low": float(fpr_lo),
         "fpr_ci_high": float(fpr_hi),
         "fisher_p": fisher_p,
-        "f1_at_pi0": f1_at_pi0(sens, ppv_at_pi0),
+        "f1_at_pi0": f1_at_pi0(sens, ppv_at_pi0) if ppv_at_pi0 is not None else None,
     }
 
 
@@ -442,12 +444,14 @@ class StreamingBucketAccumulator:
                         raw_ppv=float(scores["raw_ppv"]),
                         n_eff_fail=n_eff_fail,
                         n_eff_flagged=n_eff_flagged,
-                        fpr=float(scores["fpr"]),
+                        fpr=float(scores["fpr"] or 0.0),  # n_eff_pass=0 yields [0, 1].
                         n_eff_pass=n_eff_pass,
                     )
                 )
             rows.append(row)
-        rows.sort(key=lambda r: (-float(r["f1_at_pi0"]), -float(r["purity"]), -float(r["n_fail"])))
+        rows.sort(
+            key=lambda r: (-float(r["f1_at_pi0"] or 0.0), -float(r["purity"]), -float(r["n_fail"]))
+        )
         return rows[:top_n]
 
 

@@ -129,9 +129,7 @@ def _rounds_arg(value: str) -> int:
     return int(value)
 
 
-def main(argv: list[str] | None = None) -> None:
-    env_path = load_dotenv()
-    incoming = list(sys.argv[1:] if argv is None else argv)
+def _dispatch_specialized_command(incoming: list[str]) -> None:
     if incoming[:1] == ["config"]:
         from autofa.setup_contract import main as config_main
 
@@ -154,10 +152,20 @@ def main(argv: list[str] | None = None) -> None:
         from autofa.taxonomy.cli import main as classify_main
 
         raise SystemExit(classify_main(incoming[1:]))
+    if incoming[:1] == ["detect"]:
+        from autofa.detectors.cli import main as detect_main
+
+        raise SystemExit(detect_main(incoming[1:]))
     if incoming[:1] == ["preflight"]:
         from autofa.preflight.cli import main as preflight_main
 
         raise SystemExit(preflight_main(incoming[1:]))
+
+
+def main(argv: list[str] | None = None) -> None:
+    env_path = load_dotenv()
+    incoming = list(sys.argv[1:] if argv is None else argv)
+    _dispatch_specialized_command(incoming)
     parser = argparse.ArgumentParser(
         prog="autofa",
         description="AutoFA — automated failure discovery",
@@ -167,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
         nargs="?",
         default="home",
         help="home|new|run|continue|resume|library|dashboard|settings|publish|serve"
-             "|login|logout|prepare|classify|preflight|supervise|config",
+             "|login|logout|prepare|classify|detect|preflight|supervise|config",
     )
     parser.add_argument(
         "--config",

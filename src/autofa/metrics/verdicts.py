@@ -715,7 +715,7 @@ def extract_metrics(scores: dict[str, Any] | None) -> dict[str, Any]:
     recall_value = (s.get("within_recall") if explains and s.get("within_recall") is not None
                     else s.get("recall"))
     ppv_value = (s.get("within_ppv_at_pi0")
-                 if explains and s.get("within_ppv_at_pi0") is not None
+                 if explains and "within_ppv_at_pi0" in s
                  else s.get("ppv_at_pi0"))
     recall = None if population_unavailable else _rate(recall_value)
     ppv = None if population_unavailable else _rate(ppv_value)
@@ -858,8 +858,11 @@ def format_interval(scores: dict[str, Any] | None, metric: str) -> str:
     prefix = ""
     if metric in {"recall", "fpr"} and (s.get("within_parent") or s.get("explains")):
         within_key = f"within_{metric}"
-        if s.get(within_key) is not None or (
-            metric == "recall" and s.get("within_recall") is not None
+        # Key presence, like format_metrics_line: an explicitly unavailable
+        # within-parent rate stays in its stratum instead of falling back to
+        # the corpus interval, which brackets a different number.
+        if within_key in s or (
+            metric == "recall" and "within_recall" in s
         ):
             prefix = "within_"
             # No within-stratum interval available ⇒ show no interval rather than
@@ -935,8 +938,13 @@ def format_metrics_line(scores: dict[str, Any] | None, *, short: bool = False) -
     rec_ci = format_interval(scores, "recall")
     fpr_ci = format_interval(scores, "fpr")
     s = scores or {}
-    fpr = s.get("within_fpr") if (s.get("within_parent") or s.get("explains")) else None
-    if fpr is None:
+    # Explainers show the within-parent stratum: when its FPR key is present,
+    # an explicitly unavailable (None) rate stays omitted instead of falling
+    # back to the corpus rate, as the precision selectors do. Legacy scores
+    # without the key keep the corpus FPR.
+    if (s.get("within_parent") or s.get("explains")) and "within_fpr" in s:
+        fpr = s.get("within_fpr")
+    else:
         fpr = s.get("fpr")
     fpr_bit = ""
     if fpr is not None:

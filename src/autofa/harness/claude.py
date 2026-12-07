@@ -6,12 +6,18 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import hashlib
 import logging
 import os
+import shutil
+import stat
+import tempfile
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -36,8 +42,76 @@ from autofa.ui.activity import AgentActivity
 from autofa.ui.errors import show_action_error, show_action_notice
 from autofa.ui.theme import GREEN
 
+if TYPE_CHECKING:
+    from claude_agent_sdk.types import SystemPromptFile
+
 log = logging.getLogger(__name__)
 console = Console()
+
+# The SDK passes a string system prompt to the CLI as one argument. Linux rejects any
+# argument over 131,072 bytes and Windows limits the whole command line to 32,767
+# characters, so larger prompts are passed as a file instead.
+_INLINE_SYSTEM_PROMPT_MAX_BYTES = 8_000
+
+
+_system_prompt_dir_lock = threading.Lock()
+_system_prompt_dir_path: Path | None = None
+
+
+def _is_own_directory(path: Path) -> bool:
+    """Whether path is a real directory (not a symlink) owned by this user."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    getuid = getattr(os, "getuid", None)
+    return stat.S_ISDIR(info.st_mode) and (getuid is None or info.st_uid == getuid())
+
+
+def _remove_own_directory(path: Path) -> None:
+    if _is_own_directory(path):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _system_prompt_dir() -> Path:
+    """Return this process's private (0700) directory for system prompt files.
+
+    If the directory disappears during a long run (e.g. a /tmp cleaner removes it), a new
+    one is created. The old name is never reused: /tmp is shared, so another user could
+    have placed a directory or symlink there.
+    """
+    global _system_prompt_dir_path
+    with _system_prompt_dir_lock:
+        if _system_prompt_dir_path is None or not _is_own_directory(_system_prompt_dir_path):
+            path = Path(tempfile.mkdtemp(prefix="autofa-system-prompt-"))
+            atexit.register(_remove_own_directory, path)
+            _system_prompt_dir_path = path
+        return _system_prompt_dir_path
+
+
+def _system_prompt_option(system_prompt: str) -> str | SystemPromptFile:
+    """Return a small prompt unchanged, or a larger one as the SDK's file form.
+
+    The file is named by the prompt's SHA-256, outside the agent's working directory,
+    and written atomically so concurrent sessions can share it.
+    """
+    data = system_prompt.encode("utf-8")
+    if len(data) <= _INLINE_SYSTEM_PROMPT_MAX_BYTES:
+        return system_prompt
+    directory = _system_prompt_dir()
+    path = directory / f"{hashlib.sha256(data).hexdigest()}.md"
+    if not path.exists():
+        temporary: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", delete=False) as file:
+                temporary = Path(file.name)
+                file.write(data)
+            os.replace(temporary, path)
+        except BaseException:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            raise
+    return {"type": "file", "path": str(path)}
 
 
 @dataclass
@@ -205,10 +279,11 @@ class ClaudeHarness:
         self, *, cwd: str, system_prompt: str, mcp_servers: dict[str, Any] | None = None,
         allowed_tools: list[str] | None = None, resume: str | None = None,
     ):
+        """Build SDK options, a large system prompt is passed as a file, not an argument."""
         from claude_agent_sdk import ClaudeAgentOptions
 
         return ClaudeAgentOptions(
-            model=self.model, cwd=cwd, system_prompt=system_prompt,
+            model=self.model, cwd=cwd, system_prompt=_system_prompt_option(system_prompt),
             mcp_servers=mcp_servers or {}, allowed_tools=allowed_tools,
             permission_mode="acceptEdits", setting_sources=["project"], resume=resume,
             max_buffer_size=CLAUDE_MAX_BUFFER_SIZE,
@@ -295,10 +370,18 @@ class ClaudeHarness:
         session_id = resume
         from autofa.harness.usage import track_claude_messages
 
-        options = self._agent_options(
-            cwd=cwd, system_prompt=system_prompt, mcp_servers=mcp_servers,
-            allowed_tools=allowed_tools, resume=session_id,
-        )
+        try:
+            options = self._agent_options(
+                cwd=cwd, system_prompt=system_prompt, mcp_servers=mcp_servers,
+                allowed_tools=allowed_tools, resume=session_id,
+            )
+        except OSError as exc:
+            # A large system prompt must be passed as a file; an inline fallback would
+            # exceed the OS argument limit. Report the failure so the turn is saved.
+            msg = f"Could not write the Claude system prompt file: {str(exc) or type(exc).__name__}"
+            console.print(f"[red]Agent error:[/red] {msg}")
+            log.warning("Could not write the Claude system prompt file", exc_info=True)
+            return TurnResult(session_id=session_id, error=msg)
 
         activity = AgentActivity(console, label="Claude Code running")
         from autofa.estimates import LiveRuntimeEstimate

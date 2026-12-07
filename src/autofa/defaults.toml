@@ -143,6 +143,10 @@ taxonomy_first_pass = "llm"
 taxonomy_second_pass = "llm"
 # Per-pass bound on investigation-tool calls for either Judge harness.
 taxonomy_agentic_max_turns = 128
+# Optional versioned Markdown rubric overrides keyed by taxonomy leaf or rubric selector.
+detector_rubrics = {}
+# Used only when the Markdown file has no frontmatter version.
+detector_rubric_versions = {}
 # auto prefers Decisions for fixed-label calls when this endpoint/model supports it.
 # Free text uses Responses, with Chat fallback for servers without Responses.
 # Explicit overrides: responses | decisions (required for labels) | chat_completions.

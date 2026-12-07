@@ -1751,6 +1751,12 @@ def _available_references(  # noqa: C901
                 ledger_references(child)
             elif key == "outcome_evidence":
                 outcome_references(child)
+            elif key == "candidate_output_artifacts" and isinstance(child, list):
+                outcome_ids.update(
+                    entry["id"]
+                    for entry in child
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                )
             else:
                 visit(child, auxiliary=auxiliary)
 
@@ -1986,6 +1992,14 @@ def _window_failure_signatures(window: dict[str, Any]) -> list[str]:
                 f"{item.get('repeat_count', 1)}"
             )
     return signatures
+
+
+# Public evidence primitives used by taxonomy-neutral rubric judges.
+available_references = _available_references
+incident_identity = _incident_identity
+structured_answer = _structured
+validate_evidence_references = _validate_diagnosis_references
+window_incident = _window_incident
 
 
 def _same_episode(

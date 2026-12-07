@@ -1785,7 +1785,7 @@ def _evaluate_streaming(  # noqa: C901
                 "c": float(acc.n_fail_total),
                 "d": float(acc.n_pass_total),
                 "recall": 0.0,
-                "ppv_at_pi0": 0.0,
+                "ppv_at_pi0": 0.0 if acc.n_fail_total and acc.n_pass_total else None,
                 "pct_caught": 0.0,
                 "raw_ppv": 0.0,
                 # Match the weighted contingency cells; n_scored below records
@@ -1838,7 +1838,7 @@ def _evaluate_streaming(  # noqa: C901
                     wprimary.get("precision") or wprimary.get("raw_ppv") or 0
                 )
                 scores["within_recall"] = float(wprimary.get("recall") or 0)
-                scores["within_ppv_at_pi0"] = float(wprimary.get("ppv_at_pi0") or 0)
+                scores["within_ppv_at_pi0"] = wprimary.get("ppv_at_pi0")
                 scores["within_pct_caught"] = float(wprimary.get("pct_caught") or 0)
                 # Explainers display within-parent recall, so the interval shown
                 # must be the within-parent one — not the corpus-wide bucket's.
@@ -1864,7 +1864,9 @@ def _evaluate_streaming(  # noqa: C901
             else:
                 scores["within_precision"] = 0.0
                 scores["within_recall"] = 0.0
-                scores["within_ppv_at_pi0"] = 0.0
+                scores["within_ppv_at_pi0"] = (
+                    0.0 if wacc.n_fail_total and wacc.n_pass_total else None
+                )
                 scores["within_pct_caught"] = 0.0
                 scores["within_lift"] = 0.0
 
@@ -3857,7 +3859,7 @@ def _judge_function(  # noqa: C901
     scores["badge"] = verdict["label"]
     scores["verdict"] = verdict
     scores["feedback"] = {
-        "ppv_at_pi0": float(scores.get("ppv_at_pi0") or 0),
+        "ppv_at_pi0": scores.get("ppv_at_pi0"),
         "recall": float(scores.get("recall") or 0),
         "behavior_purity": purity,
         "behavior_specificity": specificity,

@@ -73,7 +73,7 @@ def build_discovery_feedback(  # noqa: C901
     explains = bool(scores.get("within_parent") or scores.get("explains"))
     precision = _rate(
         scores.get("within_ppv_at_pi0")
-        if explains and scores.get("within_ppv_at_pi0") is not None else scores.get("ppv_at_pi0")
+        if explains and "within_ppv_at_pi0" in scores else scores.get("ppv_at_pi0")
     )
     purity = _rate(scores.get("behavior_purity"))
     support = task_support_assessment(scores)

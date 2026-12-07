@@ -480,13 +480,11 @@ def initial_request(record: dict, *, task: str, repeat: int) -> dict[str, Any]:
                 f"got {identity!r} (task_name={problem.get('task_name')!r})"
             )
     else:
-        # Gym-native rows without authoritative IDs or problem_info: top-level
-        # `task_name` is validated directly; bare flat `instance_id` may also be
-        # addressed by an explicit matching `_ng_task_index`.
-        has_task_name = isinstance(record.get("task_name"), str) and bool(
-            record["task_name"].strip()
-        )
-        if not (index_matches and not has_task_name):
+        # Gym-native rows without authoritative producer IDs or problem_info:
+        # EvalRDL falls back to `_ng_task_index` even when descriptive `instance_id`
+        # or `task_name` metadata is present. Accept an exact matching index, or
+        # otherwise validate the top-level descriptive identities directly.
+        if not index_matches:
             if top_level := gym_task_identities(record, expected=task):
                 if any(value != task for value in top_level):
                     raise DataApiError(

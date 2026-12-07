@@ -143,6 +143,19 @@ def test_within_parent_metrics_follow_existing_quality_scope():
     assert automatic_review_schedule(scores)["status"] == "standard"
 
 
+def test_unavailable_within_parent_precision_defers_as_invalid_measurements():
+    """An explicitly unavailable within-parent ppv stays unavailable even when
+    the corpus has a score; it is not precision evidence in either direction."""
+    scores = _scores(precision=0.9)
+    scores.update(within_parent=True, within_ppv_at_pi0=None, within_recall=0.02)
+    result = automatic_review_schedule(scores)
+    assert result["status"] == "deferred"
+    assert "invalid_measurements" in result["criteria"]
+    assert "precision_below_ok" not in result["criteria"]
+    assert result["measured"]["ppv_at_pi0"] is None
+    assert result["measured"]["scope"] == "within_parent"
+
+
 @pytest.mark.parametrize("value", [None, float("nan"), 1.1])
 def test_invalid_precision_defers_evaluation_repair_instead_of_behavior_verdict(value):
     scores = _scores()

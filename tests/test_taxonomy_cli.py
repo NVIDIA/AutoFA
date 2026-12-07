@@ -24,6 +24,7 @@ from autofa.data.cohort import Cohort, cohorts_root, load_cohort, save_cohort
 from autofa.data.source_errors import SourceDataError
 from autofa.taxonomy import agentic_review, cli
 from autofa.taxonomy.classifier import TaxonomyClassifier
+from autofa.taxonomy.judge_context import WindowBudget
 from autofa.taxonomy.manifest import manifest_path, populations
 from autofa.taxonomy.models import ProviderResponse
 from autofa.taxonomy.record import read_classifications
@@ -184,6 +185,73 @@ def test_local_folder_classifies_failures_and_writes_report(tmp_path) -> None:
     assert report.read_text().startswith("<!DOCTYPE html>")
 
 
+def test_classification_uses_resolved_window_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = _gym_run(tmp_path, (0.0,))
+    cache = tmp_path / "cache"
+    output = tmp_path / "results.jsonl"
+    provider = _FirstChoice()
+    classifier = TaxonomyClassifier(load_taxonomy(None), provider)
+    resolved: list[tuple[int | None, object]] = []
+
+    monkeypatch.setattr(cli, "_classifier", lambda args: classifier)
+
+    def resolve(requested: int | None, current: object) -> WindowBudget:
+        resolved.append((requested, current))
+        return WindowBudget(700_000, "test model metadata", max_input_tokens=500_000)
+
+    monkeypatch.setattr("autofa.taxonomy.judge_context.resolve_window_budget", resolve)
+
+    assert (
+        cli.main(["--input", str(run), "--all", "--cache", str(cache), "--output", str(output)])
+        == 0
+    )
+    assert resolved == [(None, provider)]
+    assert list((cache / "window-700000").glob("*/*.json"))
+    assert cli.main(["--input", str(run), "--all", "--output", str(output), "--resume"]) == 0
+    assert len(resolved) == 1
+
+
+def test_second_pass_preserves_parent_window_budget(monkeypatch) -> None:
+    args = _judge_args()
+    args._second_pass_parents = {
+        "run:task:0": {
+            "digest_budget": {"target_serialized_characters": 700_000},
+        },
+    }
+    monkeypatch.setattr(
+        "autofa.taxonomy.judge_context.resolve_window_budget",
+        lambda *args: pytest.fail("parent budget must not use current judge metadata"),
+    )
+
+    cli._resolve_window_budget(args, None)
+
+    assert args.max_characters == 700_000
+
+
+def test_second_pass_rejects_judge_that_cannot_fit_parent_evidence(monkeypatch) -> None:
+    args = _judge_args()
+    args._second_pass_parents = {
+        "run:task:0": {
+            "digest_budget": {"target_serialized_characters": 700_000},
+        },
+    }
+    classifier = SimpleNamespace(provider=object())
+    monkeypatch.setattr(
+        "autofa.taxonomy.judge_context.resolve_window_budget",
+        lambda *args: WindowBudget(
+            600_000,
+            "judge endpoint",
+            max_input_tokens=500_000,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="exceeds the current judge capacity"):
+        cli._resolve_window_budget(args, classifier)
+
+
 def test_classification_restores_existing_logging_handlers(tmp_path) -> None:
     root = logging.getLogger("autofa")
     handler = logging.StreamHandler(io.StringIO())
@@ -262,7 +330,10 @@ def test_existing_results_can_receive_second_pass_from_exact_evidence_cache(
                      "--second-pass", "off", "--output", str(first)]) == 0
     assert len(calls) == 1
     assert preflights == ["immediate"]
+    [first_record] = read_classifications(first)
     first_manifest = json.loads(manifest_path(first).read_text(encoding="utf-8"))
+    first_manifest["judge"]["base_url"] = JUDGE_URL
+    manifest_path(first).write_text(json.dumps(first_manifest), encoding="utf-8")
     # The review must not need the saved selection: the evidence cache is exact.
     shutil.rmtree(cohorts_root())
 
@@ -278,6 +349,9 @@ def test_existing_results_can_receive_second_pass_from_exact_evidence_cache(
     assert "first_pass" in calls[-1]
     assert record["second_pass"]["status"] == "completed"
     assert record["parent_classification"]["results_path"] == str(first.resolve())
+    assert record["parent_classification"]["record_sha256"] == cli.classification_sha256(
+        first_record
+    )
     second_manifest = json.loads(manifest_path(second).read_text(encoding="utf-8"))
     assert second_manifest["runs"] == first_manifest["runs"]
     assert second_manifest["reference_data"] == first_manifest["reference_data"]
@@ -840,7 +914,7 @@ def test_evidence_cache_reprepares_unusable_entries_from_sources(
 
 def _cache_entry(args, status: str, **fields) -> dict[str, Any]:
     return {"cache_version": cli.EVIDENCE_CACHE_VERSION,
-            "max_serialized_characters": args.max_characters, "rollout_id": "run:task:0",
+            "max_serialized_characters": cli._max_characters(args), "rollout_id": "run:task:0",
             "run_id": "run", "task_id": "task", "repeat": 0, "status": status, **fields}
 
 
@@ -866,6 +940,41 @@ def test_prefetch_caches_non_prepared_records(tmp_path, monkeypatch) -> None:
     assert len(calls) == 2
 
 
+def test_nondefault_budget_reads_legacy_flat_cache(tmp_path, monkeypatch) -> None:
+    cache = tmp_path / "cache"
+    args = _judge_args(
+        "--cache",
+        str(cache),
+        "--window-max-chars",
+        "700000",
+    )
+    item = {"problem_id": "task", "run_idx": 0, "reward": 0.0}
+    cached = _cache_entry(
+        args,
+        "prepared",
+        source_sha256=cli._json_sha256({"source": "source-identity", "row": item}),
+        source_identity_sha256="source-identity",
+        evidence_receipt={},
+        incident={"source_provenance": {"reward": 0.0}},
+    )
+    cli._write_cache(cli._cache_path(cache, "run:task:0"), cached)
+    monkeypatch.setattr(
+        cli,
+        "prepare_rollout",
+        lambda *args, **kwargs: pytest.fail("legacy cache should be reused"),
+    )
+
+    prepared = cli._prepare_dataset_item(
+        args,
+        item,
+        "run",
+        object(),
+        "source-identity",
+    )
+
+    assert prepared["max_serialized_characters"] == 700_000
+
+
 @pytest.mark.parametrize(
     "receipt",
     [{"verifier": {"read_failures": 1}}, {"raw_outcome": {"status": "error"}}],
@@ -885,7 +994,7 @@ def test_source_backed_preparation_refreshes_cached_evidence_read_failures(
     cli._write_cache(cli._cache_path(tmp_path / "cache", "run:task:0"), cached)
     cached_rows, missing = cli._cached_evidence(args, ["run:task:0"], {"run": "source-identity"})
     assert cached_rows == []
-    assert "run:task:0" in missing
+    assert missing["run:task:0"] == "cached evidence is incomplete"
     calls = []
     refreshed = {"verifier": {"read_failures": 0}, "raw_outcome": {"status": "included"}}
 
@@ -1149,12 +1258,17 @@ def test_rejected_judge_fails_before_any_download(monkeypatch, tmp_path, capsys)
 
 
 def test_judge_preflight_tolerates_slow_judges(monkeypatch) -> None:
+    calls = []
+
     def slow(self, state, questions, *, images=None):
+        calls.append(images)
         raise cli.ProviderError("judge request failed") from TimeoutError()
 
     monkeypatch.setattr(cli.OpenAIProvider, "evaluate", slow)
 
     cli._check_judge(cli.OpenAIProvider(endpoint=JUDGE_URL, api_key="secret", model="judge"))
+
+    assert calls == [None]
 
 
 def test_judge_preflight_marks_rejected_image_input_as_text_only(monkeypatch) -> None:
@@ -1192,6 +1306,97 @@ def test_judge_preflight_does_not_hide_transient_image_errors(monkeypatch) -> No
         cli._check_judge(provider)
 
     assert provider.supports_images is True
+
+
+def test_judge_preflight_retries_malformed_probe_answers(monkeypatch) -> None:
+    calls = []
+
+    def evaluate(self, state, questions, *, images=None):
+        calls.append(bool(images))
+        if not images and calls.count(False) < 3:
+            try:
+                json.loads('{"answers": {"probe": "The "OK" choice"}}')
+            except json.JSONDecodeError as exc:
+                raise cli.ProviderError(f"model response was not JSON: {exc}") from exc
+        return {}
+
+    monkeypatch.setattr(cli.OpenAIProvider, "evaluate", evaluate)
+    provider = cli.OpenAIProvider(endpoint=JUDGE_URL, api_key="secret", model="judge")
+
+    cli._check_judge(provider)
+
+    assert calls == [False, False, False, True]
+    assert provider.supports_images is True
+
+
+@pytest.mark.parametrize("invalid_choice", ["INVALID", [], {}])
+def test_judge_preflight_retries_contract_invalid_http_answers(
+    monkeypatch, invalid_choice,
+) -> None:
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        choice = invalid_choice if len(calls) < 3 else "OK"
+        return SimpleNamespace(
+            error=None,
+            status="completed",
+            output_text=json.dumps({
+                "answers": {
+                    "probe": {
+                        "type": "choice",
+                        "choice": choice,
+                        "alternatives": [],
+                        "rationale": "probe response",
+                    }
+                }
+            }),
+            output=[],
+            usage=None,
+            model="judge",
+        )
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    monkeypatch.setattr("autofa.llm.hub.make_hub_client", lambda **kwargs: client)
+    provider = cli.OpenAIProvider(
+        endpoint=JUDGE_URL, api_key="secret", model="judge", api="responses"
+    )
+
+    cli._check_judge(provider)
+
+    assert len(calls) == 4
+
+
+def test_judge_preflight_fails_after_repeated_malformed_answers(monkeypatch) -> None:
+    calls = []
+
+    def evaluate(self, state, questions, *, images=None):
+        calls.append(images)
+        raise cli.ProviderAnswerError("model response JSON must be an object")
+
+    monkeypatch.setattr(cli.OpenAIProvider, "evaluate", evaluate)
+    provider = cli.OpenAIProvider(endpoint=JUDGE_URL, api_key="secret", model="judge")
+
+    with pytest.raises(cli.ProviderError, match="is not usable"):
+        cli._check_judge(provider)
+
+    assert len(calls) == 3
+
+
+def test_judge_preflight_does_not_retry_causeless_operational_errors(monkeypatch) -> None:
+    calls = []
+
+    def evaluate(self, state, questions, *, images=None):
+        calls.append(images)
+        raise cli.ProviderError("responses judge returned no output text")
+
+    monkeypatch.setattr(cli.OpenAIProvider, "evaluate", evaluate)
+    provider = cli.OpenAIProvider(endpoint=JUDGE_URL, api_key="secret", model="judge")
+
+    with pytest.raises(cli.ProviderError, match="is not usable"):
+        cli._check_judge(provider)
+
+    assert calls == [None]
 
 
 # --- judge profiles recorded with results ---

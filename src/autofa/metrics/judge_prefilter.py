@@ -18,6 +18,22 @@ from autofa.metrics.completeness import incomplete_evidence
 POLICY_VERSION = "judge-prefilter-v5"
 
 
+def _rate_expected_unavailable(key: str, n_fail: float | None, n_pass: float | None) -> bool:
+    """A None rate is expected, not malformed, when its classes are absent.
+
+    FPR needs passes, recall needs failures, normalized precision needs both,
+    so a scope with no passes (or no failures) has an unavailable rate by
+    construction. Unknown class counts (None) cannot establish that.
+    """
+    if key in {"recall", "within_recall"}:
+        return n_fail == 0
+    if key in {"fpr", "within_fpr"}:
+        return n_pass == 0
+    if key in {"ppv_at_pi0", "within_ppv_at_pi0"}:
+        return n_fail == 0 or n_pass == 0
+    return False
+
+
 def _number(value: Any, *, probability: bool = False) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -50,8 +66,13 @@ def failure_coverage_eligibility(scores: dict[str, Any] | None) -> dict[str, Any
     recall = _number(data.get("recall"), probability=True)
     n_items = _number(data.get("n_items"))
     n_flagged = _number(data.get("n_flagged"))
-    a, c = (_number(data.get(key)) for key in ("a", "c"))
+    a, b, c, d = (_number(data.get(key)) for key in ("a", "b", "c", "d"))
     n_fail = _number(a + c) if a is not None and c is not None else None
+    n_pass = _number(b + d) if b is not None and d is not None else None
+    wa, wb, wc, wd = (_number(data.get(key)) for key in (
+        "within_a", "within_b", "within_c", "within_d"))
+    within_n_fail = _number(wa + wc) if wa is not None and wc is not None else None
+    within_n_pass = _number(wb + wd) if wb is not None and wd is not None else None
     census = _is_census(data)
     measured = {
         "scope": "corpus", "metric": "failure_recall", "recall": recall,
@@ -76,6 +97,15 @@ def failure_coverage_eligibility(scores: dict[str, Any] | None) -> dict[str, Any
     for key in ("assessment_coverage", "recall", "fpr", "ppv_at_pi0",
                 "within_recall", "within_fpr", "within_ppv_at_pi0"):
         if key in data and _number(data[key], probability=True) is None:
+            scope_fail, scope_pass = (
+                (within_n_fail, within_n_pass) if key.startswith("within_")
+                else (n_fail, n_pass)
+            )
+            # Only an explicitly unavailable (None) rate is exempted: an
+            # invalid value such as NaN stays malformed even when the
+            # scope has no passes or no failures.
+            if data[key] is None and _rate_expected_unavailable(key, scope_fail, scope_pass):
+                continue
             return result("inconclusive", "Evaluation rates are missing or invalid.")
     n_scored = _number(data.get("n_scored", data.get("n_items")))
     if (recall is None or n_items is None or n_items <= 0
@@ -158,7 +188,16 @@ def judge_prefilter(scores: dict[str, Any] | None) -> dict[str, Any]:
     if n_items is None or n_flagged is None or n_flagged > n_items:
         return result("inconclusive", "Matched-example counts are missing or invalid.")
     # An explicitly malformed rate is never evidence, even when the fire count is zero.
-    if any(prefix + name in data and value is None for name, value in rates.items()):
+    # But when the evaluated scope has no passes (or no failures), an unavailable
+    # rate is expected, not malformed, so it does not block the decision. The
+    # exemption applies only when the recorded rate is exactly None; an invalid
+    # value such as NaN is still malformed.
+    if any(
+        prefix + name in data and value is None
+        and not (data[prefix + name] is None
+                 and _rate_expected_unavailable(prefix + name, n_fail, n_pass))
+        for name, value in rates.items()
+    ):
         return result("inconclusive", "Association metrics contain missing or invalid values.")
     if n_flagged == 0:
         if census:

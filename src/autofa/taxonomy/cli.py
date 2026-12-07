@@ -19,7 +19,7 @@ from concurrent.futures import CancelledError as FutureCancelledError
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from contextvars import copy_context
-from copy import copy
+from copy import copy, deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +49,7 @@ from autofa.diagnostics import get_diagnostics
 
 from . import report
 from .classifier import PROTOCOL_VERSION, TaxonomyClassifier
-from .manifest import write_manifest
+from .manifest import manifest_path, write_manifest
 from .outcome_evidence import OutcomeSource
 from .pipeline import (
     EVIDENCE_CACHE_VERSION,
@@ -58,6 +58,7 @@ from .pipeline import (
 )
 from .providers import (
     OpenAIProvider,
+    ProviderAnswerError,
     ProviderError,
     effective_reasoning_effort,
     image_input_is_unsupported,
@@ -79,6 +80,8 @@ _ERRORS = (OSError, DataApiError, SourceDataError, ProviderError, ValueError, Ru
 DEFAULT_PER_RUN = 10
 JUDGE_TIMEOUT_SECONDS = 300.0
 JUDGE_PROBE_TIMEOUT_SECONDS = 30.0
+# Probes never retry transport errors, but a reachable judge can still return malformed JSON.
+JUDGE_PROBE_ANSWER_ATTEMPTS = 3
 DATA_API_TIMEOUT_SECONDS = 120.0
 DEFAULT_WORKERS = 4
 # Judge errors that every remaining rollout would repeat.
@@ -168,6 +171,8 @@ def classify_main(  # noqa: C901
         destination = _classification_output(args.output, args.run, cohort)
         if not args.dry_run:
             _configure_logging(logs, destination)
+        if args.max_characters is not None and args.max_characters < 1:
+            raise ValueError("--window-max-chars must be at least 1")
         args._defer_judge_preflight = bool(
             args.resume and destination.is_file() or args.resume_from
         )
@@ -213,11 +218,20 @@ def classify_main(  # noqa: C901
             return 0
         if args.dry_run:
             return 0
+        methods = (
+            _pending_preflight_methods(args, work_cohort, classifier)
+            if classifier is not None
+            else set()
+        )
         if classifier is not None and args._defer_judge_preflight:
             _preflight_classifier(
                 classifier,
-                methods=_pending_preflight_methods(args, work_cohort, classifier),
+                methods=methods,
             )
+        _resolve_window_budget(
+            args,
+            classifier if "llm" in methods else None,
+        )
         save_cohort(cohort)
         _status(
             f"Selection {cohort.id}: {work_cohort.count()} rollout(s) pending",
@@ -647,9 +661,18 @@ def _taxonomy_parent_records(
     """Return one latest source classification for each selected rollout."""
     rows: list[dict[str, Any]] = []
     for path in paths:
+        document: dict[str, Any] | None = None
+        sibling = manifest_path(path)
+        if sibling.is_file():
+            loaded = json.loads(sibling.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                document = loaded
         for record in read_classifications(path):
             if has_usable_first_pass(record):
-                rows.append({**record, "_results_path": str(path.resolve())})
+                row = deepcopy(record)
+                row["_results_path"] = str(path.resolve())
+                row["_record_sha256"] = classification_sha256(record)
+                rows.append(report.apply_classification_manifest(row, document))
     views = report.classification_judge_views(
         rows,
         include_review_failed=True,
@@ -664,8 +687,12 @@ def _taxonomy_parent_records(
         configuration = next(iter(views.values()))
     else:
         try:
-            configuration = views[judge]
-        except KeyError:
+            configuration = report.resolve_classification_judge_view(
+                rows,
+                judge,
+                include_review_failed=True,
+            )
+        except ValueError:
             raise ValueError(
                 f"judge {judge!r} was not found; available judges: {', '.join(views)}"
             ) from None
@@ -945,8 +972,8 @@ def build_classify_parser() -> argparse.ArgumentParser:
         dest="max_characters",
         metavar="N",
         type=int,
-        default=DEFAULT_JUDGEMENT_CHARACTER_BUDGET,
-        help=f"Trace chars per judge call (default {DEFAULT_JUDGEMENT_CHARACTER_BUDGET})",
+        default=None,
+        help="Trace chars per judge call (default: sized from judge model metadata)",
     )
     advanced.add_argument(
         "--agentic-max-turns",
@@ -1020,6 +1047,65 @@ def _agentic_max_turns(text: str) -> int | None:
     if value < 1:
         raise argparse.ArgumentTypeError("use a positive integer, or none")
     return value
+
+
+def _resolve_window_budget(
+    args: argparse.Namespace,
+    classifier: TaxonomyClassifier | None,
+) -> None:
+    from .judge_context import resolve_window_budget
+
+    parent_budget = _parent_window_budget(args)
+    if parent_budget is not None:
+        if args.max_characters is not None and args.max_characters != parent_budget:
+            raise ValueError(
+                f"--window-max-chars {args.max_characters} does not match "
+                f"the parent evidence budget {parent_budget}"
+            )
+        if classifier is not None and classifier.provider is not None:
+            supported = resolve_window_budget(None, classifier.provider)
+            if (
+                supported.max_input_tokens is not None
+                and supported.characters < parent_budget
+            ):
+                raise ValueError(
+                    f"parent evidence budget {parent_budget:,} chars exceeds "
+                    f"the current judge capacity {supported.characters:,} chars"
+                )
+        args.max_characters = parent_budget
+        _status(f"window budget {parent_budget:,} chars (parent evidence)")
+        return
+    provider = classifier.provider if classifier is not None else None
+    budget = resolve_window_budget(args.max_characters, provider)
+    args.max_characters = budget.characters
+    _status(budget.describe())
+
+
+def _parent_window_budget(args: argparse.Namespace) -> int | None:
+    budgets: set[int] = set()
+    for name in ("_second_pass_parents", "_resume_review_parents"):
+        parents = getattr(args, name, None)
+        if not isinstance(parents, dict):
+            continue
+        for parent in parents.values():
+            if not isinstance(parent, dict):
+                continue
+            budget = parent.get("digest_budget")
+            if not isinstance(budget, dict):
+                continue
+            value = (
+                budget.get("target_serialized_characters")
+                or budget.get("max_serialized_characters")
+            )
+            if type(value) is int and value > 0:
+                budgets.add(value)
+    if len(budgets) > 1:
+        values = ", ".join(f"{value:,}" for value in sorted(budgets))
+        raise ValueError(
+            f"parent classifications use multiple evidence budgets ({values}); "
+            "review each budget separately"
+        )
+    return next(iter(budgets)) if budgets else None
 
 
 def _classifier(
@@ -1153,7 +1239,7 @@ def _check_judge(provider: OpenAIProvider) -> None:
         "criteria": {"OK": "The connection works.", "FAILED": "Something is wrong."},
     }
     try:
-        probe.evaluate("The connection works.", {"probe": question})
+        _probe_evaluate(probe, "The connection works.", {"probe": question})
     except ProviderError as exc:
         if isinstance(exc.__cause__, (TimeoutError, openai.APITimeoutError)):
             return
@@ -1164,7 +1250,8 @@ def _check_judge(provider: OpenAIProvider) -> None:
     if not provider.supports_images:
         return
     try:
-        probe.evaluate(
+        _probe_evaluate(
+            probe,
             "An image is attached.",
             {"probe": {**question, "instructions": "Choose OK if you can see the image."}},
             images=[_probe_image()],
@@ -1178,6 +1265,21 @@ def _check_judge(provider: OpenAIProvider) -> None:
         raise ProviderError(
             f"judge {provider.model} image probe failed: {exc}"
         ) from exc
+
+
+def _probe_evaluate(probe: OpenAIProvider, state: Any, questions: dict[str, Any],
+                    **kwargs: Any) -> Any:
+    for attempt in range(JUDGE_PROBE_ANSWER_ATTEMPTS):
+        try:
+            return probe.evaluate(state, questions, **kwargs)
+        except ProviderError as exc:
+            malformed = (
+                isinstance(exc, ProviderAnswerError)
+                or isinstance(exc.__cause__, json.JSONDecodeError)
+            ) and not image_input_is_unsupported(exc)
+            if not malformed or attempt + 1 == JUDGE_PROBE_ANSWER_ATTEMPTS:
+                raise
+    raise AssertionError("judge probe retry loop exhausted unexpectedly")
 
 
 def _probe_image() -> dict[str, Any]:
@@ -1330,11 +1432,16 @@ def _cached_evidence(
     source_identities: dict[str, str],
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Split rollouts into usable cached evidence and the reason each other one is missing."""
+    max_characters = _max_characters(args)
     reward_filters = parse_reward_filters(args.reward or ["<=0"])
     cached: list[dict[str, Any]] = []
     missing: dict[str, str] = {}
     for rollout_id in rollout_ids:
-        path = _cache_path(args.evidence_cache, rollout_id)
+        path = _cache_read_path(
+            args.evidence_cache,
+            max_characters,
+            rollout_id,
+        )
         if not path.is_file():
             missing[rollout_id] = "not in the evidence cache"
             continue
@@ -1342,7 +1449,7 @@ def _cached_evidence(
             prepared = _load_cache(
                 path,
                 rollout_id=rollout_id,
-                max_characters=args.max_characters,
+                max_characters=max_characters,
                 source_identity_sha256=source_identities.get(rollout_id.split(":", 1)[0]),
             )
         except (OSError, ValueError) as exc:
@@ -1387,6 +1494,8 @@ def _classify_results_from_cache(
     args: argparse.Namespace, logs: ExitStack, *, config: Any | None = None,
 ) -> int:
     """Review saved results from cached evidence when their saved selection is unavailable."""
+    if args.max_characters is not None and args.max_characters < 1:
+        raise ValueError("--window-max-chars must be at least 1")
     destination = _classification_output(args.output, args.run, None)
     if not args.dry_run:
         _configure_logging(logs, destination)
@@ -1412,6 +1521,17 @@ def _classify_results_from_cache(
     ]
     if args.limit > 0:
         rollout_ids = rollout_ids[: args.limit]
+    if rollout_ids:
+        _resolve_window_budget(
+            args,
+            (
+                classifier
+                if not args.dry_run
+                and classifier is not None
+                and classifier.second_pass == "llm"
+                else None
+            ),
+        )
     cached, missing = _cached_evidence(args, rollout_ids, {})
     for rollout_id, reason in missing.items():
         _status(f"warning: skipped {rollout_id}: {reason}", level=logging.WARNING)
@@ -1631,15 +1751,26 @@ def _prepare_dataset_item(
 ) -> dict[str, Any]:
     rollout_id = _item_rollout_id(item, run_id)
     source_sha256 = _json_sha256({"source": source_identity, "row": item})
+    max_characters = _max_characters(args)
     cache_path = (
-        _cache_path(args.evidence_cache, rollout_id) if args.evidence_cache else None
+        _cache_path(
+            _evidence_cache_root(args.evidence_cache, max_characters),
+            rollout_id,
+        )
+        if args.evidence_cache
+        else None
     )
-    if cache_path is not None and cache_path.is_file():
+    read_path = (
+        _cache_read_path(args.evidence_cache, max_characters, rollout_id)
+        if args.evidence_cache
+        else None
+    )
+    if read_path is not None and read_path.is_file():
         try:
             cached = _load_cache(
-                cache_path,
+                read_path,
                 rollout_id=rollout_id,
-                max_characters=args.max_characters,
+                max_characters=max_characters,
                 source_sha256=source_sha256,
             )
             reward_filters = parse_reward_filters(args.reward or ["<=0"])
@@ -1656,7 +1787,7 @@ def _prepare_dataset_item(
         item,
         source,
         run_id=run_id,
-        max_serialized_characters=args.max_characters,
+        max_serialized_characters=max_characters,
     )
     prepared["source_sha256"] = source_sha256
     prepared["source_identity_sha256"] = source_identity
@@ -1718,6 +1849,8 @@ def _append_classification(
     classifier: TaxonomyClassifier,
 ) -> None:
     provider = classifier.provider
+    from .agentic_review import AGENTIC_TOOL_BUDGET_SEMANTICS
+
     agentic = classifier.agentic_provider
     parent_classification = dict(row.get("parent_classification") or {})
     agentic_request = (
@@ -1822,6 +1955,7 @@ def _append_classification(
                     {
                         "harness": getattr(agentic, "harness", None),
                         "configured_max_turns": getattr(agentic, "max_turns", None),
+                        "tool_budget_semantics": AGENTIC_TOOL_BUDGET_SEMANTICS,
                     }
                     if agentic is not None
                     else {}
@@ -1931,6 +2065,29 @@ def _print_progress(index: int, row: dict[str, Any]) -> None:
     _status(f"[{index}] {row['status']} {row['rollout_id']}{detail}", flush=True)
 
 
+def _max_characters(args: argparse.Namespace) -> int:
+    value = getattr(args, "max_characters", None)
+    return DEFAULT_JUDGEMENT_CHARACTER_BUDGET if value is None else int(value)
+
+
+def _evidence_cache_root(root: Path, max_characters: int) -> Path:
+    if max_characters == DEFAULT_JUDGEMENT_CHARACTER_BUDGET:
+        return root
+    return root / f"window-{max_characters}"
+
+
+def _cache_read_path(
+    root: Path,
+    max_characters: int,
+    rollout_id: str,
+) -> Path:
+    """Read namespaced caches first, with compatibility for the legacy flat layout."""
+    current = _cache_path(_evidence_cache_root(root, max_characters), rollout_id)
+    if current.is_file() or max_characters == DEFAULT_JUDGEMENT_CHARACTER_BUDGET:
+        return current
+    return _cache_path(root, rollout_id)
+
+
 def _cache_path(root: Path, rollout_id: str) -> Path:
     digest = hashlib.sha256(rollout_id.encode()).hexdigest()
     return root / digest[:2] / f"{digest}.json"
@@ -1998,7 +2155,7 @@ def _saved_parent_sha256s(args: argparse.Namespace) -> dict[str, str] | None:
     if not isinstance(parents, dict):
         return None
     return {
-        rollout_id: classification_sha256(parent)
+        rollout_id: str(parent.get("_record_sha256") or classification_sha256(parent))
         for rollout_id, parent in parents.items()
         if isinstance(parent, dict)
     }
@@ -2346,3 +2503,21 @@ def _print_taxonomy_error(error: TaxonomyError, path: str | None) -> None:
     source = Path(path).expanduser() if path else DEFAULT_TAXONOMY_PATH
     _status(f"error: invalid taxonomy {source}: {error}", level=logging.ERROR)
     _status(f"Example: {DEFAULT_TAXONOMY_PATH}", level=logging.ERROR)
+
+
+# Public workflow primitives shared by rubric detection. Keep these aliases stable so
+# independent post-run analyses do not depend on taxonomy CLI implementation details.
+build_classifier = _classifier
+cache_path = _cache_path
+dataset_batches = _dataset_batches
+json_sha256 = _json_sha256
+load_cache = _load_cache
+outcome_sources = _outcome_sources
+parse_judge_param = _judge_param
+parse_agentic_max_turns = _agentic_max_turns
+preflight_classifier = _preflight_classifier
+prepared_cache_needs_refresh = _prepared_cache_needs_refresh
+rollout_in_shard = _rollout_in_shard
+source_identity = _source_identity
+stop_on_fatal_error = _stop_on_fatal_error
+write_cache = _write_cache
