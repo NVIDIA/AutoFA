@@ -487,6 +487,45 @@ def test_library_roundtrip_keeps_composition_metadata(tmp_path):
     assert child.meta == {"deps": {"parent": LONG_GRIND}}
 
 
+def test_library_load_marks_legacy_pass_only_rates_unavailable():
+    """Scores saved before the recall fix forced recall to 0.0 when no
+    failures were evaluated. Loading restores the unavailable state current
+    scoring writes, so saved and fresh detectors grade the same way."""
+    legacy = {
+        "a": 0.0, "b": 3.0, "c": 0.0, "d": 7.0,
+        "recall": 0.0, "sensitivity": 0.0, "ppv_at_pi0": 0.0,
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "legacy", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(legacy),
+    })
+    assert fn.scores["recall"] is None and fn.scores["sensitivity"] is None
+    assert fn.scores["ppv_at_pi0"] is None
+    metrics = extract_metrics(fn.scores)
+    assert metrics["coverage_available"] is False
+    assert metrics["normalized_precision_available"] is False
+
+    # Failures were evaluated and none caught: the zero is a measurement.
+    measured_zero = {
+        "a": 0.0, "b": 3.0, "c": 4.0, "d": 7.0,
+        "recall": 0.0, "sensitivity": 0.0, "ppv_at_pi0": 0.0,
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "measured", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(measured_zero),
+    })
+    assert fn.scores == measured_zero
+    assert extract_metrics(fn.scores)["coverage_available"] is True
+
+    # Without both failure cells, zero support cannot be confirmed.
+    no_cells = {"recall": 0, "a": 0, "b": 0, "n_items": 10, "evaluated": True}
+    fn = FeatureFunction.from_dict({
+        "name": "cell_less", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(no_cells),
+    })
+    assert fn.scores == no_cells
+
+
 def test_pareto_front_keeps_non_dominated_points():
     front = pareto_front([(0.9, 0.1, 0.5), (0.5, 0.9, 0.5), (0.4, 0.05, 0.2)])
     assert front == [(0.9, 0.1, 0.5), (0.5, 0.9, 0.5)]
