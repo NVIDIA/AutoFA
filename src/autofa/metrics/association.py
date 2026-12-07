@@ -98,7 +98,7 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
     spec = d_f / n_pass if n_pass else None
     fpr = b_f / n_pass if n_pass else None
     ppv_at_pi0 = None
-    if n_fail > 0 and sens is not None and spec is not None:
+    if sens is not None and spec is not None:
         denom = sens * REFERENCE_PI0 + (1.0 - spec) * (1.0 - REFERENCE_PI0)
         ppv_at_pi0 = (sens * REFERENCE_PI0 / denom) if denom > 0 else 0.0
     raw_ppv = a_f / n_flagged if n_flagged else 0.0

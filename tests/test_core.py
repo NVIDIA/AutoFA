@@ -180,6 +180,22 @@ def test_streaming_accumulator_sampled_finalize_tolerates_missing_pass_class():
     assert row["fpr_ci_low"] == 0.0 and row["fpr_ci_high"] == 1.0
 
 
+def test_streaming_accumulator_sampled_finalize_tolerates_missing_fail_class():
+    """Sampled finalize() feeds recall into the sampling intervals; with no
+    evaluated failures recall is unavailable (None) and is substituted with 0,
+    which against zero effective failures yields the full [0, 1] interval
+    instead of raising."""
+    acc = StreamingBucketAccumulator()
+    for i in range(3):
+        acc.update("flagged", is_correct=True, item_id=f"p{i}", weight=2.0)
+    rows = acc.finalize(sampled=True)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["sampled"] is True
+    assert row["recall"] is None and row["sensitivity"] is None
+    assert row["recall_ci_low"] == 0.0 and row["recall_ci_high"] == 1.0
+
+
 def test_pct_caught_from_cells_when_rate_withheld():
     # Unrepresented sampling strata null the stored rate but keep the cells.
     withheld = {"a": 634.0, "b": 0.0, "c": 251.0, "d": 2115.0, "n_items": 3000,
