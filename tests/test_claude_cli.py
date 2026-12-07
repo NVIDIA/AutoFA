@@ -195,8 +195,17 @@ def test_sdk_command_passes_large_system_prompt_as_file(tmp_path, prompt_dir, ha
     command = SubprocessCLITransport(prompt="Inspect", options=options)._build_command()
     option = options.system_prompt
     assert isinstance(option, dict) and option["type"] == "file"
-    flag = command.index("--system-prompt-file")
-    assert command[flag + 1] == option["path"]
+    # SDK versions emit the flag either as a separate argv entry followed by the
+    # path or as one --system-prompt-file=<path> entry; accept both forms.
+    flag_entries = [
+        argument for argument in command
+        if argument == "--system-prompt-file" or argument.startswith("--system-prompt-file=")
+    ]
+    assert len(flag_entries) == 1
+    if flag_entries[0] == "--system-prompt-file":
+        assert command[command.index("--system-prompt-file") + 1] == option["path"]
+    else:
+        assert flag_entries[0] == f"--system-prompt-file={option['path']}"
     assert Path(option["path"]).parent == prompt_dir
     assert Path(option["path"]).read_text(encoding="utf-8") == prompt
     assert "--system-prompt" not in command
