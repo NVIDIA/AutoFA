@@ -111,6 +111,60 @@ def test_agentic_tools_are_taxonomy_only_and_require_read_citations() -> None:
                       diagnosis=_diagnosis(), citation_ids=[citation["citation_id"]])
 
 
+def test_cite_evidence_accepts_spans_across_contiguous_and_overlapping_reads() -> None:
+    review = _review()
+    text = review.fields["incident"]
+    start = text.index("unique evidence")
+    mid = start + len("unique ")
+
+    review.read("incident", offset=0, limit=mid)
+    review.read("incident", offset=mid, limit=len(text) - mid)
+    contiguous = review.cite("incident", "unique evidence")
+
+    assert contiguous["field"] == "incident"
+    assert contiguous["quote"] == "unique evidence"
+    assert contiguous["start"] == start
+    assert contiguous["end"] == start + len("unique evidence")
+
+    overlapping_review = _review()
+    overlapping_review.read("incident", offset=mid - 3, limit=len(text) - (mid - 3))
+    overlapping_review.read("incident", offset=0, limit=mid + 2)
+    overlapping = overlapping_review.cite("incident", "unique evidence")
+
+    assert overlapping["start"] == start
+    assert overlapping["end"] == start + len("unique evidence")
+
+
+def test_cite_evidence_rejects_spans_with_unread_gap_between_reads() -> None:
+    review = _review()
+    text = review.fields["incident"]
+    start = text.index("unique evidence")
+    mid = start + len("unique")
+
+    review.read("incident", offset=0, limit=mid)
+    review.read("incident", offset=mid + 1, limit=len(text) - (mid + 1))
+    review.read("first_pass", offset=0, limit=len(review.fields["first_pass"]))
+
+    with pytest.raises(ValueError, match="requires reading"):
+        review.cite("incident", "unique evidence")
+
+
+def test_cite_evidence_does_not_store_citation_when_record_fails(monkeypatch) -> None:
+    review = _review()
+    review.read("incident", limit=20_000)
+    original_record = review._record
+    monkeypatch.setattr(
+        review,
+        "_record",
+        lambda name, args, result: original_record(name, args, result, max_bytes=32),
+    )
+
+    with pytest.raises(ValueError, match="narrow the request"):
+        review.cite("incident", "unique evidence")
+
+    assert review.citations == {}
+
+
 def test_search_evidence_stops_after_a_partial_page() -> None:
     result = _review().search("incident", "unique evidence", limit=20)
 

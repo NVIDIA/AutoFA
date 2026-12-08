@@ -283,12 +283,8 @@ class TaxonomyEvidenceReview:
                 f"quote must identify exactly one occurrence in {field!r}; found {len(indexes)}"
             )
         start = indexes[0]
-        if not any(
-            receipt["field"] == field
-            and receipt["start"] <= start
-            and receipt["end"] >= start + len(quote)
-            for receipt in self.reads
-        ):
+        reads = [receipt for receipt in self.reads if receipt["field"] == field]
+        if not _resource_ranges_cover(reads, start, start + len(quote)):
             raise ValueError("cite_evidence requires reading the quoted range first")
         citation_id = f"cite-{len(self.citations) + 1}"
         receipt = {
@@ -299,8 +295,9 @@ class TaxonomyEvidenceReview:
             "quote": quote,
             "field_sha256": _sha256(value),
         }
+        recorded = self._record("cite_evidence", {"field": field, "quote": quote}, receipt)
         self.citations[citation_id] = receipt
-        return self._record("cite_evidence", {"field": field, "quote": quote}, receipt)
+        return recorded
 
     def _trace_source(self) -> dict[str, Any]:
         if self.artifact_source is None:
