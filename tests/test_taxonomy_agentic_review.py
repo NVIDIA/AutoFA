@@ -118,6 +118,25 @@ def test_search_evidence_stops_after_a_partial_page() -> None:
     assert result["next_offset"] is None
 
 
+def test_search_evidence_schema_documents_limit_bounds() -> None:
+    review = _review()
+    search_spec = next(spec for spec in review.specs() if spec[0] == "search_evidence")
+    limit_schema = search_spec[2]["properties"]["limit"]
+
+    assert limit_schema["type"] == "integer"
+    assert limit_schema["minimum"] == 1
+    assert limit_schema["maximum"] == 100
+    assert "matches" in limit_schema["description"]
+    assert "not characters" in limit_schema["description"]
+
+    assert len(review.search("incident", "unique evidence", limit=1)["matches"]) == 1
+    assert len(review.search("incident", "unique evidence", limit=100)["matches"]) == 1
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        review.search("incident", "unique evidence", limit=0)
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        review.search("incident", "unique evidence", limit=101)
+
+
 def test_agentic_trace_tools_reuse_normalized_evalrdl_navigation() -> None:
     def event(index, kind, role, text, lane=""):
         return {"event_idx": index, "lane": lane, "kind": kind, "role": role,
