@@ -236,6 +236,185 @@ def test_list_trace_events_summarizes_large_nested_event_fields() -> None:
     assert exact["next_offset"] == 20_000
 
 
+def test_list_trace_events_records_receipts_only_for_non_truncated_parts() -> None:
+    exact_boundary = "a" * 500
+    truncated_text = "b" * 501
+    source = {"trace": {
+        "execution": {
+            "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+            "events": [
+                {
+                    "event_idx": 0,
+                    "lane": "",
+                    "kind": "message",
+                    "role": "assistant",
+                    "parts": [
+                        {"part_idx": 0, "text": "short exact text"},
+                        {"text": exact_boundary},
+                        {"part_idx": 2, "value": {"k": "v"}},
+                        {"part_idx": 3, "text": ""},
+                    ],
+                },
+                {
+                    "event_idx": 1,
+                    "lane": "worker",
+                    "kind": "message",
+                    "role": "assistant",
+                    "parts": [{"part_idx": 0, "text": truncated_text}],
+                },
+                {
+                    "step_index": 1,
+                    "parts": [{"part_idx": 0, "text": "missing lane and event_idx"}],
+                },
+            ],
+            "artifacts": [],
+        },
+        "steps": [],
+    }}
+
+    review = _review(artifact_source=source)
+    listed = review.list_trace_events()
+
+    assert listed["events"][0]["parts"][0]["truncated"] is False
+    assert listed["events"][0]["parts"][1]["truncated"] is False
+    assert listed["events"][1]["parts"][0]["truncated"] is True
+    assert review.trace_reads == [
+        {
+            "kind": "event_part",
+            "lane": "",
+            "event_idx": 0,
+            "part_idx": 0,
+            "field": "text",
+            "start": 0,
+            "end": len("short exact text"),
+            "sha256": hashlib.sha256(b"short exact text").hexdigest(),
+            "source": "list_trace_events",
+        },
+        {
+            "kind": "event_part",
+            "lane": "",
+            "event_idx": 0,
+            "part_idx": 1,
+            "field": "text",
+            "start": 0,
+            "end": 500,
+            "sha256": hashlib.sha256(exact_boundary.encode("utf-8")).hexdigest(),
+            "source": "list_trace_events",
+        },
+        {
+            "kind": "event_part",
+            "lane": "",
+            "event_idx": 0,
+            "part_idx": 2,
+            "field": "value",
+            "start": 0,
+            "end": len('{"k":"v"}'),
+            "sha256": hashlib.sha256(b'{"k":"v"}').hexdigest(),
+            "source": "list_trace_events",
+        },
+    ]
+
+    # Listing the same page again does not duplicate existing preview receipts.
+    review.list_trace_events()
+    assert len(review.trace_reads) == 3
+
+    # Non-truncated parts (including exact 500-char, default part_idx, and value field)
+    # can be cited immediately without read_trace_event_part.
+    short_cite = review.cite_trace_event_part("", 0, 0, "short exact text")
+    assert short_cite["kind"] == "trace_event_part"
+    boundary_cite = review.cite_trace_event_part("", 0, 1, exact_boundary)
+    assert boundary_cite["end"] == 500
+    value_cite = review.cite_trace_event_part("", 0, 2, '{"k":"v"}', field="value")
+    assert value_cite["field"] == "value"
+
+    # Truncated parts (>500 chars) are still rejected until read_trace_event_part is called.
+    with pytest.raises(ValueError, match="exact event part quote was not read"):
+        review.cite_trace_event_part("worker", 1, 0, "b" * 20)
+
+    status_before_explicit = review.status()
+    assert status_before_explicit["trace_reads"] == []
+    assert status_before_explicit["listed_part_receipts"] == 3
+
+    review.read_trace_event_part("worker", 1, 0)
+    truncated_cite = review.cite_trace_event_part("worker", 1, 0, "b" * 20)
+    assert truncated_cite["lane"] == "worker"
+    assert truncated_cite["end"] == 20
+
+    status_after_explicit = review.status()
+    assert len(status_after_explicit["trace_reads"]) == 1
+    assert status_after_explicit["trace_reads"][0]["lane"] == "worker"
+    assert "source" not in status_after_explicit["trace_reads"][0]
+    assert status_after_explicit["listed_part_receipts"] == 3
+
+
+def test_list_trace_events_dedupes_explicit_reads_and_keeps_review_status_bounded() -> None:
+    events = [
+        {
+            "event_idx": idx,
+            "lane": "",
+            "kind": "message",
+            "role": "assistant",
+            "parts": [
+                {"part_idx": 0, "text": f"event {idx} part 0"},
+                {"part_idx": 1, "text": f"event {idx} part 1"},
+            ],
+        }
+        for idx in range(60)
+    ]
+    source = {"trace": {
+        "execution": {
+            "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+            "events": events,
+            "artifacts": [],
+        },
+        "steps": [],
+    }}
+
+    review = _review(artifact_source=source)
+    review.read_trace_event_part("", 0, 0)
+    review.list_trace_events(offset=0, limit=60)
+
+    # Event 0 part 0 was already explicitly read, so listing must not duplicate it.
+    assert len(review.trace_reads) == 120
+    explicit_reads = [r for r in review.trace_reads if r.get("source") != "list_trace_events"]
+    listed_reads = [r for r in review.trace_reads if r.get("source") == "list_trace_events"]
+    assert len(explicit_reads) == 1
+    assert len(listed_reads) == 119
+
+    status = review.status()
+    assert status["trace_reads"] == explicit_reads
+    assert status["listed_part_receipts"] == 119
+    assert review.cite_trace_event_part("", 59, 1, "event 59 part 1")["event_idx"] == 59
+
+
+def test_list_trace_events_does_not_record_receipts_on_oversized_response(monkeypatch) -> None:
+    source = {"trace": {
+        "execution": {
+            "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+            "events": [{
+                "event_idx": 0,
+                "lane": "",
+                "kind": "message",
+                "parts": [{"part_idx": 0, "text": "short exact text"}],
+            }],
+            "artifacts": [],
+        },
+        "steps": [],
+    }}
+    review = _review(artifact_source=source)
+    original_record = review._record
+    monkeypatch.setattr(
+        review,
+        "_record",
+        lambda name, args, result: original_record(name, args, result, max_bytes=32),
+    )
+
+    with pytest.raises(ValueError, match="narrow the request"):
+        review.list_trace_events()
+
+    assert review.trace_reads == []
+
+
 def test_agentic_tool_results_fail_closed_before_transport_overflow() -> None:
     review = _review()
 
