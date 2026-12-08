@@ -1974,6 +1974,47 @@
           ]
         }
       ]
+    },
+    {
+      "name": "zstandard",
+      "version": "0.26.0",
+      "source": "installed distribution",
+      "license_expression": "BSD-3-Clause",
+      "files": [
+        {
+          "path": "third_party/licenses/zstandard-0.26.0/LICENSE",
+          "source_path": "zstandard-0.26.0.dist-info/licenses/LICENSE",
+          "sha256": "788fe85e53724a40b299051c4abc9cf74d42b27e7968325b80891c25f79adb4b"
+        }
+      ],
+      "artifacts": [
+        {
+          "platform": "linux_aarch64",
+          "filename": "zstandard-0.26.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+          "url": "https://files.pythonhosted.org/packages/78/a0/d24ea7991c9b41ca197401f4a6b2996b835f34c76218632ddbd259dda169/zstandard-0.26.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+          "sha256": "3f68086548586d383636e038ee2f339ad1b977263c34676a3e7656ac710d160a",
+          "files": [
+            {
+              "path": "third_party/licenses/zstandard-0.26.0/LICENSE",
+              "source_path": "zstandard-0.26.0.dist-info/licenses/LICENSE",
+              "sha256": "788fe85e53724a40b299051c4abc9cf74d42b27e7968325b80891c25f79adb4b"
+            }
+          ]
+        },
+        {
+          "platform": "linux_x86_64",
+          "filename": "zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "url": "https://files.pythonhosted.org/packages/53/6e/4cc1b4236b8bd6c73b0145541459bce47dffe090ef71050bf26e07dab298/zstandard-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "sha256": "9ee8f2c780ebbb80bc8e801f27a75d47a9472a278fc2135cca7cec4656e53b34",
+          "files": [
+            {
+              "path": "third_party/licenses/zstandard-0.26.0/LICENSE",
+              "source_path": "zstandard-0.26.0.dist-info/licenses/LICENSE",
+              "sha256": "788fe85e53724a40b299051c4abc9cf74d42b27e7968325b80891c25f79adb4b"
+            }
+          ]
+        }
+      ]
     }
   ],
   "linux_wheel_audit": {
@@ -1984,8 +2025,8 @@
       "aarch64"
     ],
     "wheel_selection": "Highest-ranked CPython 3.12-compatible manylinux wheel for a glibc 2.39 target; exact filenames and wheel hashes recorded per package.",
-    "wheel_count": 32,
-    "scope": "Notice files supplied in the selected 32 wheels for 16 platform-specific runtime packages; byte-identical notices share a copy. This is not a complete license/provenance audit of every bundled shared library.",
+    "wheel_count": 34,
+    "scope": "Notice files supplied in the selected 34 wheels for 17 platform-specific runtime packages; byte-identical notices share a copy. This is not a complete license/provenance audit of every bundled shared library.",
     "outstanding_binary_review": [
       "For dependency-binary or container redistribution, complete the applicable source/notice compliance plan and inventory other embedded/static libraries."
     ]
