@@ -61,6 +61,7 @@ from autofa.metrics.judge_checkpoints import (
 )
 from autofa.metrics.judge_evidence import (
     EVIDENCE_VERSION,
+    MAX_READ_CHARS,
     EvidenceReview,
     evidence_projection_hash,
     make_snapshot,
@@ -925,10 +926,33 @@ def _evidence_tool_specs(review: EvidenceReview):
         ),
         (
             "read_artifact",
-            "Read artifact text at a page/sheet/slide locator, with hash-bound paginated receipts.",
-            schema({"artifact_idx": integer, "locator": string,
-                    "offset": integer, "limit": integer, "member_path": string},
-                   ["artifact_idx", "locator"]), review.read_artifact,
+            (
+                "Read artifact text at a page/sheet/slide locator, with hash-bound paginated "
+                "receipts. Call inspect_artifact first and copy a segment locator verbatim; "
+                'never guess locator names like "text", "full", or "content".'
+            ),
+            schema(
+                {
+                    "artifact_idx": integer,
+                    "locator": {
+                        "type": "string",
+                        "description": (
+                            "Segment locator copied verbatim from inspect_artifact "
+                            '(for example "page:1" or "line:1"); never guess values '
+                            'like "text", "full", or "content".'
+                        ),
+                    },
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_READ_CHARS,
+                    },
+                    "member_path": string,
+                },
+                ["artifact_idx", "locator"],
+            ),
+            review.read_artifact,
         ),
         (
             "view_artifact",

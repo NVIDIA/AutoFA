@@ -966,10 +966,24 @@ class EvidenceReview:
         result = self._inspect_artifact(artifact_idx, member_path)
         if result.get("verified") is not True or not result.get("sha256"):
             raise ValueError("verified artifact text is unavailable; inspect_artifact for limits")
-        matches = [segment for segment in result.get("segments", [])
-                   if segment.get("locator") == locator]
+        segments = [
+            segment for segment in result.get("segments") or []
+            if isinstance(segment, dict)
+        ]
+        matches = [segment for segment in segments if segment.get("locator") == locator]
         if len(matches) != 1 or not isinstance(matches[0].get("text"), str):
-            raise ValueError("artifact locator is unavailable or ambiguous; inspect_artifact first")
+            available = [
+                segment["locator"]
+                for segment in segments
+                if isinstance(segment.get("locator"), str)
+                and isinstance(segment.get("text"), str)
+            ]
+            hint = "call inspect_artifact first and copy a locator verbatim"
+            if available:
+                preview = ", ".join(available[:10])
+                suffix = f" (+{len(available) - 10} more)" if len(available) > 10 else ""
+                hint = f"{hint} (available: {preview}{suffix})"
+            raise ValueError(f"artifact locator is unavailable or ambiguous; {hint}")
         return result, matches[0]["text"]
 
     def read_artifact(

@@ -323,6 +323,99 @@ def test_agentic_artifact_tools_read_view_and_cite_verified_evidence(monkeypatch
         review.view_artifact(2)
 
 
+def test_read_artifact_schema_bounds_and_verbatim_locator_guidance() -> None:
+    review = _review()
+    _name, description, schema, _callback = next(
+        spec for spec in review.specs() if spec[0] == "read_artifact"
+    )
+
+    assert "inspect_artifact" in description
+    assert "verbatim" in description
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in description
+
+    locator_schema = schema["properties"]["locator"]
+    assert locator_schema["type"] == "string"
+    assert "inspect_artifact" in locator_schema["description"]
+    assert "verbatim" in locator_schema["description"]
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in locator_schema["description"]
+
+    offset_schema = schema["properties"]["offset"]
+    assert offset_schema["type"] == "integer"
+    assert offset_schema["minimum"] == 0
+
+    limit_schema = schema["properties"]["limit"]
+    assert limit_schema["type"] == "integer"
+    assert limit_schema["minimum"] == 1
+    assert limit_schema["maximum"] == 20_000
+
+
+def test_read_artifact_enforces_schema_bounds_and_reports_available_locators(
+    monkeypatch,
+) -> None:
+    source = {"trace": {"execution": {
+        "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+        "source": {"kind": "trace_api", "base_url": "https://data.example"},
+        "artifacts": [{"artifact_idx": 2, "name": "failure.pdf", "role": "verifier"}],
+        "events": [],
+    }}}
+    review = _review(artifact_source=source)
+    artifact_sha = "a" * 64
+    identity = {"run_id": "run", "task_id": "task", "repeat": 0, "artifact_idx": 2}
+    segments = [{"locator": f"page:{idx}", "text": f"content {idx}"} for idx in range(1, 13)]
+    monkeypatch.setattr("autofa.trace.artifact", lambda item, artifact_idx: {
+        "status": "available", "verified": True, "sha256": artifact_sha,
+        "source_identity": identity, "transform_version": "v1",
+        "segments": segments, "complete": True,
+    })
+
+    _name, _description, schema, _callback = next(
+        spec for spec in review.specs() if spec[0] == "read_artifact"
+    )
+    limit_min = schema["properties"]["limit"]["minimum"]
+    limit_max = schema["properties"]["limit"]["maximum"]
+    offset_min = schema["properties"]["offset"]["minimum"]
+
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_artifact(2, "page:1", limit=limit_min - 1)
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_artifact(2, "page:1", limit=limit_max + 1)
+    with pytest.raises(ValueError, match="offset must be a non-negative integer"):
+        review.read_artifact(2, "page:1", offset=offset_min - 1)
+
+    assert review.read_artifact(2, "page:1", offset=offset_min, limit=limit_min)["text"] == "c"
+    assert (
+        review.read_artifact(2, "page:1", offset=offset_min, limit=limit_max)["text"]
+        == "content 1"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim "
+            r"\(available: page:1, page:2, .*, page:10 \(\+2 more\)\)"
+        ),
+    ):
+        review.read_artifact(2, "text")
+
+    empty_review = _review(artifact_source=source)
+    monkeypatch.setattr("autofa.trace.artifact", lambda item, artifact_idx: {
+        "status": "available", "verified": True, "sha256": artifact_sha,
+        "source_identity": identity, "transform_version": "v1",
+        "segments": [], "complete": True,
+    })
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim$"
+        ),
+    ):
+        empty_review.read_artifact(2, "full")
+
+
 def test_agentic_submission_requires_completed_evidence_checks() -> None:
     review = _review()
     review.read("incident", limit=20_000)
