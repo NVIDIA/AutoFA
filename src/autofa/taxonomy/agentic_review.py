@@ -1637,7 +1637,15 @@ class TaxonomyEvidenceReview:
                         "field": string,
                         "query": string,
                         "offset": integer,
-                        "limit": integer,
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "description": (
+                                "Maximum number of matches to return (1-100, default 20; "
+                                "not characters)."
+                            ),
+                        },
                     },
                     ["field", "query"],
                 ),
