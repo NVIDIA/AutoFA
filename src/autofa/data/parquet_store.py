@@ -52,6 +52,7 @@ IDENTITY_FIELDS = (
     "model_id",
     "benchmark",
     "problem_id",
+    "hb_problem_idx",
     "run_idx",
     "is_correct",
     "accuracy",
