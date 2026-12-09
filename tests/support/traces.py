@@ -170,7 +170,9 @@ class Api:
         self.mutate = mutate
         self.downloads = []
 
-    def download_trace_export(self, run_id, dest, *, progress=None, rollouts=None):
+    def download_trace_export(
+        self, run_id, dest, *, progress=None, rollouts=None, retry_503=True,
+    ):
         self.downloads.append((run_id, rollouts))
         records = self.records
         if rollouts is not None:
