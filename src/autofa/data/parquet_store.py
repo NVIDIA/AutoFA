@@ -525,6 +525,22 @@ def make_item_id(
     return f"{prefix}:{digest}"
 
 
+def legacy_harbor_item_id(row: dict[str, Any], *, include_source: bool = False) -> str | None:
+    """Return the old stream ID when its projection omitted the Harbor problem index."""
+    if row.get("problem_id") or not row.get("hb_problem_idx"):
+        return None
+    if not include_source and not (
+        row.get("model_id") or row.get("benchmark") or row.get("run_idx") is not None
+    ):
+        # Hash-only identities need the original full projection to be reconstructed.
+        return None
+    source_path = row.get("_source_parquet")
+    if include_source and not source_path:
+        return None
+    path = Path(str(source_path)) if source_path else None
+    return make_item_id({**row, "hb_problem_idx": None}, path, include_source=include_source)
+
+
 @lru_cache(maxsize=1024)
 def _portable_source_identity(path: Path) -> str:
     """Stable source discriminator without exposing or depending on local paths."""
@@ -1203,10 +1219,23 @@ def get_item(
             pass
 
         # Index miss / stale: stream full corpus (no ABSOLUTE_MAX_LOAD cap).
+        legacy_match = None
+        saw_legacy = False
+        include_source = len(dataset.parquet_paths) > 1
         for batch in dataset.iter_batches(batch_size=DEFAULT_BATCH_SIZE):
             for it in batch:
                 if str(it.get("_item_id")) == target:
                     return {"ok": True, "item": prepare(it)}
+                if (
+                    "||" in target
+                    and legacy_harbor_item_id(it, include_source=include_source) == target
+                ):
+                    legacy_match = None if saw_legacy else it
+                    saw_legacy = True
+        if legacy_match is not None:
+            return {"ok": True, "item": prepare({**legacy_match, "_item_id": target})}
+        if saw_legacy:
+            return {"ok": False, "error": f"ambiguous legacy item ID: {item_id}"}
         return {"ok": False, "error": f"item not found: {item_id}"}
 
     # FakeDataset / no parquet: legacy load_items path.

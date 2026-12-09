@@ -788,7 +788,7 @@ def _load_example_items(
     localisations: dict[str, dict[str, dict]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Single streaming pass over the dataset; stop once every id is found."""
-    from autofa.data.parquet_store import _is_correct, make_item_id
+    from autofa.data.parquet_store import _is_correct, legacy_harbor_item_id, make_item_id
 
     needed = {str(i) for i in item_ids if i}
     if not needed:
@@ -814,10 +814,29 @@ def _load_example_items(
         "is_correct", "accuracy",
     ]) if prefer_source_links or source_links_only else dataset.iter_batches()
     found: dict[str, dict[str, Any]] = {}
+    legacy_matches: dict[str, dict[str, Any] | None] = {}
+    legacy_needed = (
+        {key for key in needed if "||" in key}
+        if not (prefer_source_links or source_links_only)
+        else set()
+    )
+    legacy_source_modes = (True, False) if len(dataset.parquet_paths) > 1 else (False,)
     n_scan = 0
     for batch in batches:
         for it in batch:
             n_scan += 1
+            if legacy_needed:
+                for include_source in legacy_source_modes:
+                    saved_id = legacy_harbor_item_id(it, include_source=include_source)
+                    if saved_id is None or saved_id not in legacy_needed or saved_id in found:
+                        continue
+                    if saved_id in legacy_matches:
+                        legacy_matches[saved_id] = None
+                    else:
+                        legacy_matches[saved_id] = _compact_item(
+                            it, reference_data=references,
+                            localisations=(localisations or {}).get(saved_id),
+                        )
             iid = str(it.get("_item_id") or "")
             candidates = [iid]
             source_path = it.get("_source_parquet")
@@ -870,6 +889,11 @@ def _load_example_items(
                 )
         if len(found) >= len(needed):
             break
+    # A saved alias is usable only after ruling out another candidate or an exact ID.
+    for saved_id, compact in legacy_matches.items():
+        if compact is not None and saved_id not in found:
+            compact["item_id"] = saved_id
+            found[saved_id] = compact
     if prefer_source_links and not source_links_only and needed - found.keys():
         # Local/mixed sources without a verifiable rollout link retain their
         # full payload. Never assign another source's run to an unbound row.

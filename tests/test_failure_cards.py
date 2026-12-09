@@ -21,7 +21,7 @@ import pytest
 from autofa.behavior_policy import STRICTNESS_LABELS
 from autofa.core.library import FeatureFunction, FunctionLibrary
 from autofa.core.localisation import detector_hash
-from autofa.data.parquet_store import Dataset
+from autofa.data.parquet_store import Dataset, get_item, make_item_id
 from autofa.mcp.tools_library import mechanism_prose_warning
 from autofa.metrics.association import contingency
 from autofa.metrics.claim_contract import JUDGE_CONTRACT_VERSION, build_claim_contract, claim_hash
@@ -71,6 +71,92 @@ def _sample_lib() -> FunctionLibrary:
             }],
         },
     )])
+
+
+@pytest.mark.parametrize(
+    ("harbor_indices", "expected_response"),
+    [
+        ([1], "trace 1"),
+        ([1, 2], None),
+        ([1, None], "trace None"),
+    ],
+    ids=["legacy-singleton", "ambiguous-legacy", "exact-id-wins"],
+)
+def test_saved_harbor_example_ids_use_unique_fallback(tmp_path, harbor_indices, expected_response):
+    path = tmp_path / "harbor.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {
+            "model_id": "m", "benchmark": "b", "run_idx": 0, "hb_problem_idx": index,
+            "is_correct": False, "response_text": f"trace {index}",
+        }
+        for index in harbor_indices
+    ]), path, row_group_size=1)
+    dataset = Dataset([path])
+    legacy_id = "m|b||0"
+    library = _sample_lib()
+    detector = library.functions[0]
+    detector.example_fail_ids = [legacy_id]
+    detector.scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+    point = get_item(dataset, legacy_id, max_chars=None)
+
+    if expected_response is None:
+        assert legacy_id not in items
+        assert point["ok"] is False
+    else:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == expected_response
+        assert point["item"]["_item_id"] == legacy_id
+        assert point["item"]["response_text"] == expected_response
+    assert get_item(dataset, "m|b|1|0", max_chars=None)["item"]["response_text"] == "trace 1"
+
+
+@pytest.mark.parametrize("ambiguous", [False, True], ids=["unique", "ambiguous"])
+def test_saved_path_free_harbor_example_in_mixed_dataset(tmp_path, ambiguous):
+    first, second = tmp_path / "first.parquet", tmp_path / "second.parquet"
+    shared = {"model_id": "m", "benchmark": "b", "run_idx": 0, "is_correct": False}
+    pq.write_table(pa.Table.from_pylist([
+        {**shared, "hb_problem_idx": 1, "response_text": "first trace"},
+    ]), first)
+    pq.write_table(pa.Table.from_pylist([
+        {
+            **shared,
+            "problem_id": None if ambiguous else "canonical",
+            "hb_problem_idx": 2,
+            "response_text": "second trace",
+        },
+    ]), second)
+    dataset = Dataset([first, second])
+    legacy_id = "m|b||0"
+    library = _sample_lib()
+    detector = library.functions[0]
+    detector.example_fail_ids = [legacy_id]
+    detector.scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+
+    if ambiguous:
+        assert legacy_id not in items
+    else:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == "first trace"
+    assert get_item(dataset, legacy_id, max_chars=None)["ok"] is False
+
+
+def test_source_qualified_legacy_harbor_id_without_core_fields(tmp_path):
+    first, second = tmp_path / "first.parquet", tmp_path / "second.parquet"
+    for index, path in enumerate((first, second), start=1):
+        pq.write_table(pa.Table.from_pylist([
+            {"hb_problem_idx": index, "response_text": f"trace {index}"},
+        ]), path)
+    dataset = Dataset([first, second])
+    legacy_id = make_item_id({}, first, include_source=True)
+
+    result = get_item(dataset, legacy_id, max_chars=None)
+
+    assert result["item"]["_item_id"] == legacy_id
+    assert result["item"]["response_text"] == "trace 1"
 
 
 def _current_review(fn, **scores):
