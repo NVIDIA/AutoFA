@@ -22,6 +22,7 @@ from autofa.behavior_policy import STRICTNESS_LABELS
 from autofa.core.library import FeatureFunction, FunctionLibrary
 from autofa.core.localisation import detector_hash
 from autofa.data.parquet_store import Dataset, get_item, make_item_id
+from autofa.data.reference_data import canonical_export_url
 from autofa.mcp.tools_library import mechanism_prose_warning
 from autofa.metrics.association import contingency
 from autofa.metrics.claim_contract import JUDGE_CONTRACT_VERSION, build_claim_contract, claim_hash
@@ -142,6 +143,53 @@ def test_saved_path_free_harbor_example_in_mixed_dataset(tmp_path, ambiguous):
         assert items[legacy_id]["item_id"] == legacy_id
         assert items[legacy_id]["response_head"] == "first trace"
     assert get_item(dataset, legacy_id, max_chars=None)["ok"] is False
+
+
+@pytest.mark.parametrize("link_mode", ["local", "prefer", "only"])
+@pytest.mark.parametrize("harbor_index", [1, 2], ids=["collision", "unique"])
+def test_mixed_report_requires_unique_path_free_example(tmp_path, link_mode, harbor_index):
+    harbor, canonical = tmp_path / "harbor.parquet", tmp_path / "canonical.parquet"
+    shared = {"model_id": "m", "benchmark": "b", "run_idx": 0, "is_correct": False}
+    canonical_row = {**shared, "problem_id": "1", "response_text": "canonical trace"}
+    pq.write_table(pa.Table.from_pylist([
+        {**shared, "hb_problem_idx": harbor_index, "response_text": "Harbor trace"},
+    ]), harbor)
+    pq.write_table(pa.Table.from_pylist([canonical_row]), canonical)
+    path_free = make_item_id(canonical_row)
+    qualified = make_item_id(canonical_row, canonical, include_source=True)
+    library = _sample_lib()
+    legacy_harbor = "m|b||0"
+    saved_ids = [path_free, qualified, legacy_harbor]
+    library.functions[0].example_fail_ids = saved_ids
+    library.functions[0].scores["buckets"][0]["example_fail_ids"] = saved_ids
+    reference = {
+        "run_id": "canonical",
+        "export_url": canonical_export_url("https://runs.example.test", "canonical"),
+        "parquet_path": str(canonical),
+    }
+    location = "https://runs.example.test/#/rollout/canonical/1/0"
+
+    for paths in ([harbor, canonical], [canonical, harbor]):
+        items = build_data(
+            library, dataset=Dataset(paths), reference_data=[reference],
+            prefer_source_links=link_mode == "prefer", source_links_only=link_mode == "only",
+        )["items"]
+
+        assert items[qualified]["source_data_url"] == location
+        if link_mode == "local":
+            assert items[qualified]["response_head"] == "canonical trace"
+        if link_mode == "only":
+            assert items[legacy_harbor]["source_data_url"] == ""
+        else:
+            assert items[legacy_harbor]["response_head"] == "Harbor trace"
+        if harbor_index == 2:
+            assert items[path_free]["source_data_url"] == location
+            if link_mode == "local":
+                assert items[path_free]["response_head"] == "canonical trace"
+        elif link_mode == "only":
+            assert items[path_free]["source_data_url"] == ""
+        else:
+            assert path_free not in items
 
 
 def test_source_qualified_legacy_harbor_id_without_core_fields(tmp_path):
