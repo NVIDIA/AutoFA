@@ -788,7 +788,12 @@ def _load_example_items(
     localisations: dict[str, dict[str, dict]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Single streaming pass over the dataset; stop once every id is found."""
-    from autofa.data.parquet_store import _is_correct, legacy_harbor_item_id, make_item_id
+    from autofa.data.parquet_store import (
+        _is_correct,
+        legacy_harbor_item_id,
+        legacy_harbor_lookup_ids,
+        make_item_id,
+    )
 
     needed = {str(i) for i in item_ids if i}
     if not needed:
@@ -816,7 +821,7 @@ def _load_example_items(
     found: dict[str, dict[str, Any]] = {}
     legacy_matches: dict[str, dict[str, Any] | None] = {}
     legacy_needed = (
-        {key for key in needed if "||" in key}
+        legacy_harbor_lookup_ids(dataset, needed)
         if not (prefer_source_links or source_links_only)
         else set()
     )
@@ -825,10 +830,14 @@ def _load_example_items(
     for batch in batches:
         for it in batch:
             n_scan += 1
+            iid = str(it.get("_item_id") or "")
             if legacy_needed:
                 for include_source in legacy_source_modes:
                     saved_id = legacy_harbor_item_id(it, include_source=include_source)
-                    if saved_id is None or saved_id not in legacy_needed or saved_id in found:
+                    if (
+                        saved_id is None or saved_id == iid
+                        or saved_id not in legacy_needed or saved_id in found
+                    ):
                         continue
                     if saved_id in legacy_matches:
                         legacy_matches[saved_id] = None
@@ -837,7 +846,6 @@ def _load_example_items(
                             it, reference_data=references,
                             localisations=(localisations or {}).get(saved_id),
                         )
-            iid = str(it.get("_item_id") or "")
             candidates = [iid]
             source_path = it.get("_source_parquet")
             if source_path:

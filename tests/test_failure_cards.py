@@ -159,6 +159,49 @@ def test_source_qualified_legacy_harbor_id_without_core_fields(tmp_path):
     assert result["item"]["response_text"] == "trace 1"
 
 
+@pytest.mark.parametrize(
+    "indices",
+    [[1], [0], [None], [""], [0, 1]],
+    ids=["positive", "zero", "null", "empty", "ambiguous"],
+)
+def test_saved_hash_based_harbor_example(tmp_path, indices):
+    path = tmp_path / "harbor.parquet"
+    response = "original trace"
+    pq.write_table(pa.Table.from_pylist([
+        {"hb_problem_idx": index, "response_text": response}
+        for index in indices
+    ]), path, row_group_size=1)
+    dataset = Dataset([path])
+    legacy_id = make_item_id({"response_text": response}, path)
+    library = _sample_lib()
+    library.functions[0].example_fail_ids = [legacy_id]
+    library.functions[0].scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+    result = get_item(dataset, legacy_id, max_chars=None)
+
+    if len(indices) == 1:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == response
+        assert result["item"]["_item_id"] == legacy_id
+        assert result["item"]["response_text"] == response
+    else:
+        assert legacy_id not in items
+        assert result["ok"] is False
+
+
+def test_harbor_index_alone_in_default_projection_preserves_full_row(tmp_path):
+    path = tmp_path / "harbor.parquet"
+    pq.write_table(pa.table({"hb_problem_idx": [1], "custom_field": ["retained"]}), path)
+    dataset = Dataset([path])
+
+    (row,) = next(dataset.iter_batches())
+
+    assert row["_item_id"] == "||1|"
+    assert row["custom_field"] == "retained"
+    assert get_item(dataset, make_item_id({"custom_field": "retained"}, path))["ok"] is False
+
+
 def _current_review(fn, **scores):
     """Attach a current-policy review receipt for ``fn``'s claim."""
     fn.scores.update(
