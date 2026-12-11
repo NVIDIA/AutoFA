@@ -12,7 +12,7 @@ import inspect
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
@@ -356,8 +356,11 @@ class TaxonomyEvidenceReview:
             raise ValueError("lane must be text or null")
         events = trace.events(self._trace_source(), lane=lane)
         page = []
+        preview_receipts: list[dict[str, Any]] = []
         for event in events[offset : offset + limit]:
             parts = event.get("parts") if isinstance(event.get("parts"), list) else []
+            summarized_parts, event_receipts = _summarize_event_parts(event, parts)
+            preview_receipts.extend(event_receipts)
             page.append(
                 _resource_summary(
                     {
@@ -366,21 +369,10 @@ class TaxonomyEvidenceReview:
                         if key != "parts"
                     }
                 )
-                | {
-                    "parts": [
-                        {
-                            key: _portable(value)
-                            for key, value in part.items()
-                            if key not in {"text", "value", "content"}
-                        }
-                        | _content_summary(part)
-                        for part in parts
-                        if isinstance(part, dict)
-                    ]
-                }
+                | {"parts": summarized_parts}
             )
         end = offset + len(page)
-        return self._record(
+        recorded = self._record(
             "list_trace_events",
             {"offset": offset, "limit": limit, "lane": lane},
             {
@@ -390,6 +382,13 @@ class TaxonomyEvidenceReview:
                 "events": page,
             },
         )
+        seen = {_trace_read_identity(item) for item in self.trace_reads}
+        for receipt in preview_receipts:
+            identity = _trace_read_identity(receipt)
+            if identity not in seen:
+                seen.add(identity)
+                self.trace_reads.append(receipt)
+        return recorded
 
     def _trace_event_field(
         self,
@@ -1398,12 +1397,19 @@ class TaxonomyEvidenceReview:
         )
 
     def status(self) -> dict[str, Any]:
+        explicit_trace_reads = [
+            receipt
+            for receipt in self.trace_reads
+            if receipt.get("source") != "list_trace_events"
+        ]
+        listed_part_receipts = len(self.trace_reads) - len(explicit_trace_reads)
         return self._record(
             "review_status",
             {},
             {
                 "read_ranges": list(self.reads),
-                "trace_reads": deepcopy(self.trace_reads),
+                "trace_reads": deepcopy(explicit_trace_reads),
+                "listed_part_receipts": listed_part_receipts,
                 "resource_reads": deepcopy(self.resource_reads),
                 "artifact_pins": deepcopy(list(self.artifact_pins.values())),
                 "artifact_reads": deepcopy(self.artifact_reads),
@@ -1706,7 +1712,9 @@ class TaxonomyEvidenceReview:
             ),
             (
                 "list_trace_events",
-                "Page native EvalRDL event identities and bounded part metadata.",
+                "Page native EvalRDL event identities and bounded part previews. "
+                "Non-truncated previews (truncated=false) count as read for "
+                "cite_trace_event_part; truncated previews still require read_trace_event_part.",
                 _schema(
                     {
                         "offset": non_negative_integer,
@@ -1775,7 +1783,8 @@ class TaxonomyEvidenceReview:
             ),
             (
                 "cite_trace_event_part",
-                "Cite exact event-part text already read; field defaults to text.",
+                "Cite exact event-part text already read (including non-truncated previews "
+                "from list_trace_events); field defaults to text.",
                 _schema(
                     {
                         "lane": string,
@@ -2722,6 +2731,71 @@ def _content_summary(part: dict[str, Any]) -> dict[str, Any]:
             "truncated": len(text) > 500,
         }
     return {}
+
+
+def _summarize_event_parts(
+    event: Mapping[str, Any],
+    parts: Sequence[Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    event_lane = event.get("lane")
+    event_idx = event.get("event_idx")
+    valid_event = (
+        isinstance(event_lane, str) and type(event_idx) is int and event_idx >= 0
+    )
+    summarized: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
+    for index, part in enumerate(parts):
+        if not isinstance(part, dict):
+            continue
+        summary = _content_summary(part)
+        summarized.append(
+            {
+                key: _portable(value)
+                for key, value in part.items()
+                if key not in {"text", "value", "content"}
+            }
+            | summary
+        )
+        part_idx = part.get("part_idx", index)
+        content_field = summary.get("content_field")
+        characters = summary.get("characters", 0)
+        if (
+            valid_event
+            and type(part_idx) is int
+            and part_idx >= 0
+            and isinstance(content_field, str)
+            and summary.get("truncated") is False
+            and characters > 0
+        ):
+            receipts.append(
+                {
+                    "kind": "event_part",
+                    "lane": event_lane,
+                    "event_idx": event_idx,
+                    "part_idx": part_idx,
+                    "field": content_field,
+                    "start": 0,
+                    "end": characters,
+                    "sha256": summary["sha256"],
+                    "source": "list_trace_events",
+                }
+            )
+    return summarized, receipts
+
+
+def _trace_read_identity(receipt: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Identify a trace read receipt without its provenance source tag."""
+    return (
+        receipt.get("kind"),
+        receipt.get("lane"),
+        receipt.get("event_idx"),
+        receipt.get("part_idx"),
+        receipt.get("step_index"),
+        receipt.get("field"),
+        receipt.get("start"),
+        receipt.get("end"),
+        receipt.get("sha256"),
+    )
 
 
 def _resource_summary(row: dict[str, Any]) -> dict[str, Any]:
