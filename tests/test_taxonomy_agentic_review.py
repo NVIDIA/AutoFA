@@ -415,6 +415,64 @@ def test_list_trace_events_does_not_record_receipts_on_oversized_response(monkey
     assert review.trace_reads == []
 
 
+def test_read_trace_event_field_description_avoids_stripped_trace_only_fields() -> None:
+    from autofa.detectors.evidence import project_artifact_source
+
+    raw_source = {
+        "trace": {
+            "execution": {
+                "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+                "events": [
+                    {
+                        "event_idx": 0,
+                        "lane": "",
+                        "kind": "message",
+                        "role": "assistant",
+                        "event_text": {"request_messages": "internal snapshot"},
+                        "metadata": {"provider": "test"},
+                        "parts": [{"part_idx": 0, "text": "visible event content"}],
+                    }
+                ],
+                "tool_calls": [
+                    {
+                        "event_idx": 0,
+                        "call_idx": 0,
+                        "tool_name": "run_shell",
+                        "args": {"cmd": "ls"},
+                    }
+                ],
+                "artifacts": [],
+            },
+            "steps": [],
+        }
+    }
+    projected = project_artifact_source(raw_source, scope="trace_only")
+    review = _review(artifact_source=projected)
+    _name, description, schema, _fn = next(
+        spec for spec in review.specs() if spec[0] == "read_trace_event_field"
+    )
+
+    assert "event_text" not in description
+    assert "metadata" not in description
+    assert "list_trace_resource" not in description
+    assert "list_trace_events" in description
+    assert "read_trace_event_part" in description
+    assert "read_trace_step" in description
+    assert "tool_calls" not in agentic_review.TRACE_RESOURCE_NAMES
+    assert schema["required"] == ["lane", "event_idx", "field"]
+    assert set(schema["properties"]) == {"lane", "event_idx", "field", "offset", "limit"}
+
+    listed = review.list_trace_events()["events"][0]
+    assert "event_text" not in listed
+    assert "metadata" not in listed
+    assert review.read_trace_event_field("", 0, "kind")["text"] == "message"
+    assert review.read_trace_event_part("", 0, 0)["text"] == "visible event content"
+    with pytest.raises(ValueError, match="event has no field 'event_text'"):
+        review.read_trace_event_field("", 0, "event_text")
+    with pytest.raises(ValueError, match="event has no field 'metadata'"):
+        review.read_trace_event_field("", 0, "metadata")
+
+
 def test_agentic_tool_results_fail_closed_before_transport_overflow() -> None:
     review = _review()
 
