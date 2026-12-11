@@ -1224,3 +1224,109 @@ def test_harness_serializes_evidence_tools_and_preserves_images(
                 ))
     finally:
         release.set()
+
+
+def test_rubric_judge_read_artifact_schema_bounds_and_available_locator_error(
+    tmp_path, monkeypatch
+):
+    from autofa.metrics.judge_evidence import MAX_READ_CHARS
+
+    review = EvidenceReview(
+        make_snapshot(
+            {
+                "response_text": json.dumps({
+                    "execution": {
+                        "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+                        "artifacts": [{"artifact_idx": 2, "name": "failure.pdf", "role": "output"}],
+                        "events": [],
+                    }
+                })
+            },
+            item_id="case-read-artifact",
+            source="def detect(item): return True",
+        ),
+        tmp_path / "review",
+    )
+    _name, description, schema, _fn = next(
+        spec for spec in claude_judge._evidence_tool_specs(review) if spec[0] == "read_artifact"
+    )
+    assert "inspect_artifact" in description
+    assert "verbatim" in description
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in description
+
+    locator_schema = schema["properties"]["locator"]
+    assert locator_schema["type"] == "string"
+    assert "inspect_artifact" in locator_schema["description"]
+    assert "verbatim" in locator_schema["description"]
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in locator_schema["description"]
+    assert schema["properties"]["offset"] == {"type": "integer", "minimum": 0}
+    assert schema["properties"]["limit"] == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": MAX_READ_CHARS,
+    }
+
+    artifact_sha = "a" * 64
+    identity = {"run_id": "run", "task_id": "task", "repeat": 0, "artifact_idx": 2}
+    transform_version = review.snapshot["artifact_manifest"]["transform_version"]
+    segments = [{"locator": f"page:{idx}", "text": f"content {idx}"} for idx in range(1, 13)]
+    monkeypatch.setattr(
+        "autofa.trace.artifact",
+        lambda item, artifact_idx, **kwargs: {
+            "status": "available",
+            "verified": True,
+            "sha256": artifact_sha,
+            "source_identity": identity,
+            "transform_version": transform_version,
+            "segments": segments,
+            "complete": True,
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim "
+            r"\(available: page:1, page:2, .*, page:10 \(\+2 more\)\)"
+        ),
+    ):
+        review.read_artifact(2, "text")
+
+    empty_review = EvidenceReview(
+        make_snapshot(
+            {
+                "response_text": json.dumps({
+                    "execution": {
+                        "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+                        "artifacts": [{"artifact_idx": 2, "name": "empty.pdf", "role": "output"}],
+                        "events": [],
+                    }
+                })
+            },
+            item_id="case-read-artifact-empty",
+            source="def detect(item): return True",
+        ),
+        tmp_path / "review-empty",
+    )
+    monkeypatch.setattr(
+        "autofa.trace.artifact",
+        lambda item, artifact_idx, **kwargs: {
+            "status": "available",
+            "verified": True,
+            "sha256": artifact_sha,
+            "source_identity": identity,
+            "transform_version": empty_review.snapshot["artifact_manifest"]["transform_version"],
+            "segments": [],
+            "complete": True,
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim$"
+        ),
+    ):
+        empty_review.read_artifact(2, "full")
