@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -52,6 +53,7 @@ IDENTITY_FIELDS = (
     "model_id",
     "benchmark",
     "problem_id",
+    "hb_problem_idx",
     "run_idx",
     "is_correct",
     "accuracy",
@@ -303,7 +305,8 @@ class Dataset:
             # An explicit projection can be absent from a heterogeneous shard.
             # Arrow's [] reads zero columns; None would load every trace field.
             read_cols = [col for col in cols if col in schema_names]
-            if columns is None and not cols:
+            if columns is None and (not cols or cols == ["hb_problem_idx"]):
+                # The legacy default read all columns when no other known column was present.
                 read_cols = None
             for rg_idx in range(pf.metadata.num_row_groups):
                 row_bytes = row_group_bytes_per_row(pf.metadata.row_group(rg_idx), read_cols)
@@ -522,6 +525,29 @@ def make_item_id(
     digest = hashlib.sha1(blob.encode()).hexdigest()[:12]
     prefix = path.stem if path else "row"
     return f"{prefix}:{digest}"
+
+
+def legacy_harbor_lookup_ids(dataset: Dataset, item_ids: Iterable[str]) -> set[str]:
+    """Select requested ID forms affected by the previous stream projection."""
+    candidates = {
+        key for key in item_ids if "||" in key or re.search(r":[0-9a-f]{12}\Z", key)
+    }
+    if candidates and dataset.parquet_paths:
+        columns = dataset.resolve_columns(None)
+        # If no other column was projected, the old reader already loaded the full row.
+        if "hb_problem_idx" in columns and len(columns) > 1:
+            return candidates
+    return set()
+
+
+def legacy_harbor_item_id(row: dict[str, Any], *, include_source: bool = False) -> str | None:
+    """Return the old stream ID when its projection omitted the Harbor problem index."""
+    source_path = row.get("_source_parquet")
+    if not source_path or row.get("problem_id") or "hb_problem_idx" not in row:
+        return None
+    previous_row = dict(row)
+    del previous_row["hb_problem_idx"]
+    return make_item_id(previous_row, Path(str(source_path)), include_source=include_source)
 
 
 @lru_cache(maxsize=1024)
@@ -1202,10 +1228,24 @@ def get_item(
             pass
 
         # Index miss / stale: stream full corpus (no ABSOLUTE_MAX_LOAD cap).
+        legacy_match = None
+        saw_legacy = False
+        check_legacy = bool(legacy_harbor_lookup_ids(dataset, [target]))
+        include_source = len(dataset.parquet_paths) > 1
         for batch in dataset.iter_batches(batch_size=DEFAULT_BATCH_SIZE):
             for it in batch:
                 if str(it.get("_item_id")) == target:
                     return {"ok": True, "item": prepare(it)}
+                if (
+                    check_legacy
+                    and legacy_harbor_item_id(it, include_source=include_source) == target
+                ):
+                    legacy_match = None if saw_legacy else it
+                    saw_legacy = True
+        if legacy_match is not None:
+            return {"ok": True, "item": prepare({**legacy_match, "_item_id": target})}
+        if saw_legacy:
+            return {"ok": False, "error": f"ambiguous legacy item ID: {item_id}"}
         return {"ok": False, "error": f"item not found: {item_id}"}
 
     # FakeDataset / no parquet: legacy load_items path.

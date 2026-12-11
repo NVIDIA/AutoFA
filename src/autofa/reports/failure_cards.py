@@ -787,8 +787,13 @@ def _load_example_items(
     progress: ProgressFn | None = None,
     localisations: dict[str, dict[str, dict]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Single streaming pass over the dataset; stop once every id is found."""
-    from autofa.data.parquet_store import _is_correct, make_item_id
+    """Stream the dataset and attach exact or uniquely matching trajectories."""
+    from autofa.data.parquet_store import (
+        _is_correct,
+        legacy_harbor_item_id,
+        legacy_harbor_lookup_ids,
+        make_item_id,
+    )
 
     needed = {str(i) for i in item_ids if i}
     if not needed:
@@ -807,69 +812,81 @@ def _load_example_items(
     by_path = {r["parquet_path"]: r for r in references if r.get("parquet_path")}
     if len(references) == 1 and len(dataset.parquet_paths) == 1 and not by_path:
         by_path[str(dataset.parquet_paths[0].expanduser().resolve())] = references[0]
+    linked = prefer_source_links or source_links_only
     # Identity columns are enough to build exact links; do not read multi-GB
     # response/reasoning columns just to discard them before publication.
     batches = dataset.iter_batches(columns=[
         "model_id", "benchmark", "problem_id", "run_idx", "hb_problem_idx",
         "is_correct", "accuracy",
-    ]) if prefer_source_links or source_links_only else dataset.iter_batches()
+    ]) if linked else dataset.iter_batches()
+    legacy_needed = legacy_harbor_lookup_ids(dataset, needed) if not linked else set()
+    legacy_source_modes = (True, False) if len(dataset.parquet_paths) > 1 else (False,)
+
+    def compact_example(it: dict[str, Any], item_id: str) -> dict[str, Any] | None:
+        if linked:
+            source_path = it.get("_source_parquet")
+            reference = by_path.get(str(Path(str(source_path)).expanduser().resolve()))
+            url = rollout_url(
+                reference or {}, problem_id=it.get("problem_id"), run_idx=it.get("run_idx"),
+            )
+            if not url and not source_links_only:
+                return None
+            correct = _is_correct(it)
+            compact = {
+                "source_only": True, "source_data_url": url,
+                "benchmark": it.get("benchmark"), "is_correct": correct,
+                "label": None if correct is None else int(correct),
+            }
+        else:
+            compact = _compact_item(it, reference_data=references,
+                                    localisations=(localisations or {}).get(item_id))
+        compact["item_id"] = item_id
+        return compact
+
     found: dict[str, dict[str, Any]] = {}
+    fallbacks: dict[str, dict[str, Any] | None] = {}
     n_scan = 0
     for batch in batches:
         for it in batch:
             n_scan += 1
             iid = str(it.get("_item_id") or "")
-            candidates = [iid]
-            source_path = it.get("_source_parquet")
-            if source_path:
-                legacy_id = make_item_id(
-                    it,
-                    Path(str(source_path)),
-                    include_source=False,
-                )
-                if legacy_id != iid:
-                    candidates.append(legacy_id)
-            matched_id = next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if candidate in needed and candidate not in found
-                ),
-                None,
-            )
-            if matched_id is not None:
-                if prefer_source_links or source_links_only:
-                    reference = by_path.get(str(Path(str(source_path)).expanduser().resolve()))
-                    url = rollout_url(
-                        reference or {}, problem_id=it.get("problem_id"), run_idx=it.get("run_idx"),
-                    )
-                    if not url and not source_links_only:
-                        continue
-                    correct = _is_correct(it)
-                    compact = {
-                        "source_only": True, "source_data_url": url,
-                        "benchmark": it.get("benchmark"), "is_correct": correct,
-                        "label": None if correct is None else int(correct),
-                    }
-                else:
-                    compact = _compact_item(it, reference_data=references,
-                                            localisations=(localisations or {}).get(matched_id))
-                compact["item_id"] = matched_id
-                found[matched_id] = compact
-                if progress and (len(found) % 25 == 0 or len(found) == len(needed)):
-                    _progress(
-                        progress,
-                        f"Loading trajectories · {len(found)}/{len(needed)} "
-                        f"(scanned {n_scan})",
-                    )
+            if iid in needed and iid not in found:
+                compact = compact_example(it, iid)
+                if compact is not None:
+                    found[iid] = compact
+                    if progress and (len(found) % 25 == 0 or len(found) == len(needed)):
+                        _progress(
+                            progress,
+                            f"Loading trajectories · {len(found)}/{len(needed)} "
+                            f"(scanned {n_scan})",
+                        )
             elif progress and n_scan % 500 == 0:
                 _progress(
                     progress,
                     f"Loading trajectories · {len(found)}/{len(needed)} "
                     f"(scanned {n_scan})",
                 )
+
+            aliases: list[str] = []
+            source_path = it.get("_source_parquet")
+            if source_path:
+                aliases.append(make_item_id(it, Path(str(source_path)), include_source=False))
+            if legacy_needed:
+                for include_source in legacy_source_modes:
+                    saved_id = legacy_harbor_item_id(it, include_source=include_source)
+                    if saved_id is not None and saved_id in legacy_needed:
+                        aliases.append(saved_id)
+            for alias in dict.fromkeys(aliases):
+                if alias == iid or alias not in needed or alias in found:
+                    continue
+                # Count all candidates, including rows without a verifiable source link.
+                fallbacks[alias] = None if alias in fallbacks else compact_example(it, alias)
         if len(found) >= len(needed):
             break
+    # Only exact IDs can settle a match before the full candidate set is known.
+    for alias, compact in fallbacks.items():
+        if compact is not None and alias not in found:
+            found[alias] = compact
     if prefer_source_links and not source_links_only and needed - found.keys():
         # Local/mixed sources without a verifiable rollout link retain their
         # full payload. Never assign another source's run to an unbound row.
