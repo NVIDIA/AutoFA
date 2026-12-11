@@ -502,6 +502,99 @@ def test_agentic_artifact_tools_read_view_and_cite_verified_evidence(monkeypatch
         review.view_artifact(2)
 
 
+def test_read_artifact_schema_bounds_and_verbatim_locator_guidance() -> None:
+    review = _review()
+    _name, description, schema, _callback = next(
+        spec for spec in review.specs() if spec[0] == "read_artifact"
+    )
+
+    assert "inspect_artifact" in description
+    assert "verbatim" in description
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in description
+
+    locator_schema = schema["properties"]["locator"]
+    assert locator_schema["type"] == "string"
+    assert "inspect_artifact" in locator_schema["description"]
+    assert "verbatim" in locator_schema["description"]
+    for guessed in ('"text"', '"full"', '"content"'):
+        assert guessed in locator_schema["description"]
+
+    offset_schema = schema["properties"]["offset"]
+    assert offset_schema["type"] == "integer"
+    assert offset_schema["minimum"] == 0
+
+    limit_schema = schema["properties"]["limit"]
+    assert limit_schema["type"] == "integer"
+    assert limit_schema["minimum"] == 1
+    assert limit_schema["maximum"] == 20_000
+
+
+def test_read_artifact_enforces_schema_bounds_and_reports_available_locators(
+    monkeypatch,
+) -> None:
+    source = {"trace": {"execution": {
+        "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+        "source": {"kind": "trace_api", "base_url": "https://data.example"},
+        "artifacts": [{"artifact_idx": 2, "name": "failure.pdf", "role": "verifier"}],
+        "events": [],
+    }}}
+    review = _review(artifact_source=source)
+    artifact_sha = "a" * 64
+    identity = {"run_id": "run", "task_id": "task", "repeat": 0, "artifact_idx": 2}
+    segments = [{"locator": f"page:{idx}", "text": f"content {idx}"} for idx in range(1, 13)]
+    monkeypatch.setattr("autofa.trace.artifact", lambda item, artifact_idx: {
+        "status": "available", "verified": True, "sha256": artifact_sha,
+        "source_identity": identity, "transform_version": "v1",
+        "segments": segments, "complete": True,
+    })
+
+    _name, _description, schema, _callback = next(
+        spec for spec in review.specs() if spec[0] == "read_artifact"
+    )
+    limit_min = schema["properties"]["limit"]["minimum"]
+    limit_max = schema["properties"]["limit"]["maximum"]
+    offset_min = schema["properties"]["offset"]["minimum"]
+
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_artifact(2, "page:1", limit=limit_min - 1)
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_artifact(2, "page:1", limit=limit_max + 1)
+    with pytest.raises(ValueError, match="offset must be a non-negative integer"):
+        review.read_artifact(2, "page:1", offset=offset_min - 1)
+
+    assert review.read_artifact(2, "page:1", offset=offset_min, limit=limit_min)["text"] == "c"
+    assert (
+        review.read_artifact(2, "page:1", offset=offset_min, limit=limit_max)["text"]
+        == "content 1"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim "
+            r"\(available: page:1, page:2, .*, page:10 \(\+2 more\)\)"
+        ),
+    ):
+        review.read_artifact(2, "text")
+
+    empty_review = _review(artifact_source=source)
+    monkeypatch.setattr("autofa.trace.artifact", lambda item, artifact_idx: {
+        "status": "available", "verified": True, "sha256": artifact_sha,
+        "source_identity": identity, "transform_version": "v1",
+        "segments": [], "complete": True,
+    })
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^artifact locator is unavailable or ambiguous; "
+            r"call inspect_artifact first and copy a locator verbatim$"
+        ),
+    ):
+        empty_review.read_artifact(2, "full")
+
+
 def test_agentic_submission_requires_completed_evidence_checks() -> None:
     review = _review()
     review.read("incident", limit=20_000)
@@ -932,3 +1025,178 @@ def test_agentic_provider_classifies_without_a_prior_proposal() -> None:
     assert result["selected_code"] == "D.1"
     assert result["receipts"]["mode"] == "classification"
     assert result["usage"] == {"input_tokens": 11}
+
+
+def _trace_review_for_schema_parity() -> TaxonomyEvidenceReview:
+    source = {
+        "trace": {
+            "evidence_scope": {"identity": "evalrdl_tables_v1", "event_lane": ""},
+            "execution": {
+                "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+                "events": [
+                    {
+                        "event_idx": 0,
+                        "lane": "",
+                        "kind": "message",
+                        "role": "assistant",
+                        "parts": [{"part_idx": 0, "text": "hello world"}],
+                    },
+                ],
+                "tool_calls": [],
+                "attempts": [],
+                "artifacts": [],
+                "tool_definitions": [],
+                "provenance": [],
+                "relations": [],
+                "prompt_messages": [],
+                "prompt_summaries": [],
+            },
+            "steps": [
+                {
+                    "step_id": 0,
+                    "source": "assistant",
+                    "reasoning_content": "thought",
+                    "message": "hello world",
+                    "tool_calls": [{"name": "run", "arguments": {}}],
+                },
+                {
+                    "step_id": 1,
+                    "source": "tool",
+                    "observation": "done",
+                    "paired_event_idx": 0,
+                },
+            ],
+        }
+    }
+    return _review(artifact_source=source)
+
+
+def test_core_read_and_trace_tool_schemas_match_server_validation() -> None:
+    review = _trace_review_for_schema_parity()
+    specs = {name: (schema, fn) for name, _description, schema, fn in review.specs()}
+
+    # read_evidence / search_evidence / cite_evidence field enum
+    expected_fields = list(review.fields)
+    read_schema, read_fn = specs["read_evidence"]
+    read_props = read_schema["properties"]
+    assert read_props["field"] == {"type": "string", "enum": expected_fields}
+    assert read_props["offset"] == {"type": "integer", "minimum": 0}
+    assert read_props["limit"] == {"type": "integer", "minimum": 1, "maximum": 20_000}
+    search_ev_schema, search_ev_fn = specs["search_evidence"]
+    cite_ev_schema, cite_ev_fn = specs["cite_evidence"]
+    assert search_ev_schema["properties"]["field"] == {"type": "string", "enum": expected_fields}
+    assert cite_ev_schema["properties"]["field"] == {"type": "string", "enum": expected_fields}
+    for valid_field in expected_fields:
+        read_fn(field=valid_field, offset=0, limit=1)
+        search_ev_fn(field=valid_field, query="{")
+    for invalid_field in ("", "unknown_field"):
+        with pytest.raises(ValueError, match="unknown evidence field"):
+            read_fn(field=invalid_field)
+        with pytest.raises(ValueError, match="unknown evidence field"):
+            search_ev_fn(field=invalid_field, query="x")
+        with pytest.raises(ValueError, match="unknown evidence field"):
+            cite_ev_fn(field=invalid_field, quote="x")
+    read_fn(field="incident", offset=read_props["offset"]["minimum"], limit=1)
+    with pytest.raises(ValueError, match="offset"):
+        read_fn(field="incident", offset=read_props["offset"]["minimum"] - 1)
+    read_fn(field="incident", limit=read_props["limit"]["minimum"])
+    with pytest.raises(ValueError, match="limit"):
+        read_fn(field="incident", limit=read_props["limit"]["minimum"] - 1)
+    read_fn(field="incident", limit=read_props["limit"]["maximum"])
+    with pytest.raises(ValueError, match="limit"):
+        read_fn(field="incident", limit=read_props["limit"]["maximum"] + 1)
+
+    # list_trace_events
+    list_schema, list_fn = specs["list_trace_events"]
+    list_props = list_schema["properties"]
+    assert list_props["offset"] == {"type": "integer", "minimum": 0}
+    assert list_props["limit"] == {"type": "integer", "minimum": 1, "maximum": 100}
+    assert list_props["lane"] == {"type": ["string", "null"]}
+    list_fn(lane=None)
+    list_fn(lane="")
+    list_fn(offset=list_props["offset"]["minimum"])
+    with pytest.raises(ValueError, match="offset"):
+        list_fn(offset=list_props["offset"]["minimum"] - 1)
+    list_fn(limit=list_props["limit"]["minimum"])
+    with pytest.raises(ValueError, match="limit"):
+        list_fn(limit=list_props["limit"]["minimum"] - 1)
+    list_fn(limit=list_props["limit"]["maximum"])
+    with pytest.raises(ValueError, match="limit"):
+        list_fn(limit=list_props["limit"]["maximum"] + 1)
+
+    # search_trace
+    search_schema, search_fn = specs["search_trace"]
+    search_props = search_schema["properties"]
+    assert search_props["query"] == {"type": "string", "minLength": 1, "maxLength": 2_000}
+    assert search_props["field"] == {
+        "type": "string",
+        "enum": ["all", "reasoning", "message", "observation", "tool"],
+    }
+    assert search_props["offset"] == {"type": "integer", "minimum": 0}
+    assert search_props["limit"] == {"type": "integer", "minimum": 1, "maximum": 100}
+    with pytest.raises(ValueError, match="query"):
+        search_fn(query="")
+    search_fn(query="a" * search_props["query"]["minLength"])
+    search_fn(query="a" * search_props["query"]["maxLength"])
+    with pytest.raises(ValueError, match="query"):
+        search_fn(query="a" * (search_props["query"]["maxLength"] + 1))
+    for allowed_field in search_props["field"]["enum"]:
+        search_fn(query="hello", field=allowed_field)
+    for rejected_field in ("tool_calls", ""):
+        with pytest.raises(ValueError, match="field"):
+            search_fn(query="hello", field=rejected_field)
+    search_fn(query="hello", offset=search_props["offset"]["minimum"])
+    with pytest.raises(ValueError, match="offset"):
+        search_fn(query="hello", offset=search_props["offset"]["minimum"] - 1)
+    search_fn(query="hello", limit=search_props["limit"]["minimum"])
+    with pytest.raises(ValueError, match="limit"):
+        search_fn(query="hello", limit=search_props["limit"]["minimum"] - 1)
+    search_fn(query="hello", limit=search_props["limit"]["maximum"])
+    with pytest.raises(ValueError, match="limit"):
+        search_fn(query="hello", limit=search_props["limit"]["maximum"] + 1)
+
+    # read_trace_event_part
+    part_schema, part_fn = specs["read_trace_event_part"]
+    part_props = part_schema["properties"]
+    assert part_props["lane"] == {"type": "string"}
+    assert part_props["event_idx"] == {"type": "integer", "minimum": 0}
+    assert part_props["part_idx"] == {"type": "integer", "minimum": 0}
+    assert part_props["field"] == {"type": "string", "minLength": 1}
+    assert part_props["offset"] == {"type": "integer", "minimum": 0}
+    assert part_props["limit"] == {"type": "integer", "minimum": 1, "maximum": 20_000}
+    part_fn(
+        lane="",
+        event_idx=part_props["event_idx"]["minimum"],
+        part_idx=part_props["part_idx"]["minimum"],
+        field="text",
+        offset=part_props["offset"]["minimum"],
+        limit=part_props["limit"]["minimum"],
+    )
+    with pytest.raises(ValueError, match="event_idx"):
+        part_fn(lane="", event_idx=part_props["event_idx"]["minimum"] - 1, part_idx=0)
+    with pytest.raises(ValueError, match="part_idx"):
+        part_fn(lane="", event_idx=0, part_idx=part_props["part_idx"]["minimum"] - 1)
+    with pytest.raises(ValueError, match="field"):
+        part_fn(lane="", event_idx=0, part_idx=0, field="")
+    with pytest.raises(ValueError, match="offset"):
+        part_fn(lane="", event_idx=0, part_idx=0, offset=part_props["offset"]["minimum"] - 1)
+    with pytest.raises(ValueError, match="limit"):
+        part_fn(lane="", event_idx=0, part_idx=0, limit=part_props["limit"]["minimum"] - 1)
+    part_fn(lane="", event_idx=0, part_idx=0, limit=part_props["limit"]["maximum"])
+    with pytest.raises(ValueError, match="limit"):
+        part_fn(lane="", event_idx=0, part_idx=0, limit=part_props["limit"]["maximum"] + 1)
+
+
+def test_evidence_field_enum_tracks_configured_review_fields() -> None:
+    review = TaxonomyEvidenceReview(
+        taxonomy=_taxonomy(),
+        incident={"id": "r1", "text": "example"},
+        first_pass=None,
+        episodes=[],
+        windows=[{"window": 0, "text": "slice 0"}],
+    )
+    specs = {name: schema for name, _description, schema, _fn in review.specs()}
+    expected = ["incident", "episodes", "window:0"]
+    assert list(review.fields) == expected
+    for tool_name in ("read_evidence", "search_evidence", "cite_evidence"):
+        assert specs[tool_name]["properties"]["field"] == {"type": "string", "enum": expected}

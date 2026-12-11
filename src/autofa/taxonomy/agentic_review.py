@@ -65,6 +65,18 @@ TRACE_RESOURCE_NAMES = (
     "prompt_messages",
     "prompt_summaries",
 )
+READ_EVIDENCE_MAX_LIMIT = 20_000
+LIST_TRACE_EVENTS_MAX_LIMIT = 100
+READ_TRACE_EVENT_PART_MAX_LIMIT = 20_000
+SEARCH_TRACE_MAX_QUERY_LENGTH = 2_000
+SEARCH_TRACE_MAX_LIMIT = 100
+SEARCH_TRACE_FIELDS = (
+    "all",
+    "reasoning",
+    "message",
+    "observation",
+    "tool",
+)
 
 
 class EvidenceBudgetExhausted(ValueError):
@@ -200,8 +212,8 @@ class TaxonomyEvidenceReview:
         value = self._field(field)
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer")
-        if type(limit) is not int or not 1 <= limit <= 20_000:
-            raise ValueError("limit must be an integer between 1 and 20000")
+        if type(limit) is not int or not 1 <= limit <= READ_EVIDENCE_MAX_LIMIT:
+            raise ValueError(f"limit must be an integer between 1 and {READ_EVIDENCE_MAX_LIMIT}")
         end = min(len(value), offset + limit)
         self.reads.append({"field": field, "start": offset, "end": end})
         return self._record(
@@ -336,8 +348,10 @@ class TaxonomyEvidenceReview:
 
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer")
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("limit must be an integer between 1 and 100")
+        if type(limit) is not int or not 1 <= limit <= LIST_TRACE_EVENTS_MAX_LIMIT:
+            raise ValueError(
+                f"limit must be an integer between 1 and {LIST_TRACE_EVENTS_MAX_LIMIT}"
+            )
         if lane is not None and not isinstance(lane, str):
             raise ValueError("lane must be text or null")
         events = trace.events(self._trace_source(), lane=lane)
@@ -704,8 +718,10 @@ class TaxonomyEvidenceReview:
             raise ValueError("field must be nonempty text")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer")
-        if type(limit) is not int or not 1 <= limit <= 20_000:
-            raise ValueError("limit must be an integer between 1 and 20000")
+        if type(limit) is not int or not 1 <= limit <= READ_TRACE_EVENT_PART_MAX_LIMIT:
+            raise ValueError(
+                f"limit must be an integer between 1 and {READ_TRACE_EVENT_PART_MAX_LIMIT}"
+            )
         event, text = self._trace_event_part(lane, event_idx, part_idx, field)
         if offset > len(text):
             raise ValueError("offset exceeds event part field length")
@@ -872,14 +888,16 @@ class TaxonomyEvidenceReview:
         """Search literal text across normalized ordered steps."""
         from autofa.data.trace_navigation import trace_events
 
-        if not isinstance(query, str) or not 1 <= len(query) <= 2_000:
-            raise ValueError("query must contain between 1 and 2000 characters")
-        if field not in {"all", "reasoning", "message", "observation", "tool"}:
+        if not isinstance(query, str) or not 1 <= len(query) <= SEARCH_TRACE_MAX_QUERY_LENGTH:
+            raise ValueError(
+                f"query must contain between 1 and {SEARCH_TRACE_MAX_QUERY_LENGTH} characters"
+            )
+        if field not in SEARCH_TRACE_FIELDS:
             raise ValueError("field must be all, reasoning, message, observation, or tool")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative integer")
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("limit must be an integer between 1 and 100")
+        if type(limit) is not int or not 1 <= limit <= SEARCH_TRACE_MAX_LIMIT:
+            raise ValueError(f"limit must be an integer between 1 and {SEARCH_TRACE_MAX_LIMIT}")
         pattern = re.compile(re.escape(query), 0 if case_sensitive else re.IGNORECASE)
         matches: list[dict[str, Any]] = []
         total = 0
@@ -1166,13 +1184,25 @@ class TaxonomyEvidenceReview:
         result = self._inspect_artifact(artifact_idx)
         if result.get("verified") is not True or not result.get("sha256"):
             raise ValueError("verified artifact text is unavailable")
-        matches = [
+        segments = [
             segment
             for segment in result.get("segments") or []
-            if isinstance(segment, dict) and segment.get("locator") == locator
+            if isinstance(segment, dict)
         ]
+        matches = [segment for segment in segments if segment.get("locator") == locator]
         if len(matches) != 1 or not isinstance(matches[0].get("text"), str):
-            raise ValueError("artifact locator is unavailable or ambiguous")
+            available = [
+                segment["locator"]
+                for segment in segments
+                if isinstance(segment.get("locator"), str)
+                and isinstance(segment.get("text"), str)
+            ]
+            hint = "call inspect_artifact first and copy a locator verbatim"
+            if available:
+                preview = ", ".join(available[:10])
+                suffix = f" (+{len(available) - 10} more)" if len(available) > 10 else ""
+                hint = f"{hint} (available: {preview}{suffix})"
+            raise ValueError(f"artifact locator is unavailable or ambiguous; {hint}")
         return result, matches[0]["text"]
 
     def read_artifact(
@@ -1530,7 +1560,10 @@ class TaxonomyEvidenceReview:
 
     def specs(self) -> list[tuple[str, str, dict[str, Any], Callable[..., dict[str, Any]]]]:
         string = {"type": "string"}
+        nonempty_string = {"type": "string", "minLength": 1}
+        evidence_field = {"type": "string", "enum": list(self.fields)}
         integer = {"type": "integer"}
+        non_negative_integer = {"type": "integer", "minimum": 0}
         string_list = {"type": "array", "items": string}
         nullable_integer = {"type": ["integer", "null"]}
         nullable_string = {"type": ["string", "null"]}
@@ -1630,7 +1663,15 @@ class TaxonomyEvidenceReview:
                 "read_evidence",
                 "Read one evidence field by exact character range; page with next_offset.",
                 _schema(
-                    {"field": string, "offset": integer, "limit": integer},
+                    {
+                        "field": evidence_field,
+                        "offset": non_negative_integer,
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": READ_EVIDENCE_MAX_LIMIT,
+                        },
+                    },
                     ["field"],
                 ),
                 self.read,
@@ -1640,7 +1681,7 @@ class TaxonomyEvidenceReview:
                 "Locate literal text in one evidence field; search cannot prove absence.",
                 _schema(
                     {
-                        "field": string,
+                        "field": evidence_field,
                         "query": string,
                         "offset": integer,
                         "limit": {
@@ -1660,7 +1701,7 @@ class TaxonomyEvidenceReview:
             (
                 "cite_evidence",
                 "Issue a hash-bound citation for one exact quote already read.",
-                _schema({"field": string, "quote": string}, ["field", "quote"]),
+                _schema({"field": evidence_field, "quote": string}, ["field", "quote"]),
                 self.cite,
             ),
             (
@@ -1676,8 +1717,12 @@ class TaxonomyEvidenceReview:
                 "cite_trace_event_part; truncated previews still require read_trace_event_part.",
                 _schema(
                     {
-                        "offset": integer,
-                        "limit": integer,
+                        "offset": non_negative_integer,
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": LIST_TRACE_EVENTS_MAX_LIMIT,
+                        },
                         "lane": nullable_string,
                     },
                     [],
@@ -1722,11 +1767,15 @@ class TaxonomyEvidenceReview:
                 _schema(
                     {
                         "lane": string,
-                        "event_idx": integer,
-                        "part_idx": integer,
-                        "field": string,
-                        "offset": integer,
-                        "limit": integer,
+                        "event_idx": non_negative_integer,
+                        "part_idx": non_negative_integer,
+                        "field": nonempty_string,
+                        "offset": non_negative_integer,
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": READ_TRACE_EVENT_PART_MAX_LIMIT,
+                        },
                     },
                     ["lane", "event_idx", "part_idx"],
                 ),
@@ -1811,10 +1860,21 @@ class TaxonomyEvidenceReview:
                 "Search literal text across normalized ordered trace sections.",
                 _schema(
                     {
-                        "query": string,
-                        "field": string,
-                        "offset": integer,
-                        "limit": integer,
+                        "query": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": SEARCH_TRACE_MAX_QUERY_LENGTH,
+                        },
+                        "field": {
+                            "type": "string",
+                            "enum": list(SEARCH_TRACE_FIELDS),
+                        },
+                        "offset": non_negative_integer,
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": SEARCH_TRACE_MAX_LIMIT,
+                        },
                         "case_sensitive": {"type": "boolean"},
                     },
                     ["query"],
@@ -1863,13 +1923,31 @@ class TaxonomyEvidenceReview:
             ),
             (
                 "read_artifact",
-                "Read exact artifact text by locator with hash-bound paginated receipts.",
+                (
+                    "Read exact artifact text by locator with hash-bound paginated receipts. "
+                    "Call inspect_artifact first and copy a segment locator verbatim; "
+                    'never guess locator names like "text", "full", or "content".'
+                ),
                 _schema(
                     {
                         "artifact_idx": integer,
-                        "locator": string,
-                        "offset": integer,
-                        "limit": integer,
+                        "locator": {
+                            "type": "string",
+                            "description": (
+                                "Segment locator copied verbatim from inspect_artifact "
+                                '(for example "page:1" or "line:1"); never guess values '
+                                'like "text", "full", or "content".'
+                            ),
+                        },
+                        "offset": {
+                            "type": "integer",
+                            "minimum": 0,
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 20_000,
+                        },
                     },
                     ["artifact_idx", "locator"],
                 ),
