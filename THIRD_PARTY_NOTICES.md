@@ -39,7 +39,7 @@ packages or native libraries. The versions listed here describe this notice
 snapshot, not constraints on all future installations.
 
 Native-library notices were collected from the macOS arm64 distributions and
-checked against **32 Linux wheels for 16 platform-specific packages**, covering
+checked against **34 Linux wheels for 17 platform-specific packages**, covering
 CPython 3.12 on glibc Linux **x86_64 and aarch64 (ARM64)**. The manifest records
 each Linux wheel's filename, download URL, verified SHA-256 and mapping from its
 notice files to the retained copies. Identical text shares a copy; Linux-specific
@@ -127,3 +127,4 @@ Refresh the inventory when dependency versions or distribution targets change.
 | typing-inspection | 0.4.4 | [Notices](third_party/licenses/typing-inspection-0.4.4/) |
 | uvicorn | 0.54.0 | [Notices](third_party/licenses/uvicorn-0.54.0/) |
 | wcwidth | 0.9.4 | [Notices](third_party/licenses/wcwidth-0.9.4/) |
+| zstandard | 0.26.0 | [Notices](third_party/licenses/zstandard-0.26.0/) |

@@ -6,16 +6,19 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 import shutil
 import sqlite3
 import tempfile
+import time
 import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -32,6 +35,8 @@ from autofa.data.source_request_references import attach_event_requests
 INDEX_VERSION = 2
 DOWNLOAD_VERSION = 1
 SELECTION_BATCH_SIZE = TRACE_EXPORT_MAX_ROLLOUTS
+CORRUPT_ARCHIVE_RETRIES = 2
+_CORRUPT_ZIP_CAUSES = (zipfile.BadZipFile, EOFError, zlib.error)
 _ROLLOUT = ("run_id", "task_id", "repeat", "agent_ref")
 _EVENT = (*_ROLLOUT, "lane", "event_idx")
 _KEYS = {
@@ -155,7 +160,8 @@ class TraceArchive:
     """
 
     def __init__(self, root: Path, *, api, run_id: str, progress=None, rollouts=None,
-                 activity: Callable[[str], None] | None = None):
+                 activity: Callable[[str], None] | None = None,
+                 retry_503: bool = True):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.archive = self.root / "trace.zip"
@@ -176,7 +182,9 @@ class TraceArchive:
             and downloaded.get("archive_sha256") == _digest(self.archive)
         )
         if not archive_ok:
-            kwargs = {"rollouts": rollouts} if rollouts is not None else {}
+            kwargs: dict[str, Any] = {"rollouts": rollouts} if rollouts is not None else {}
+            if not retry_503 and _accepts_keyword(api.download_trace_export, "retry_503"):
+                kwargs["retry_503"] = False
             api.download_trace_export(run_id, self.archive, progress=progress, **kwargs)
             if activity:
                 activity("Verifying trace tables…")
@@ -206,6 +214,22 @@ class TraceArchive:
         self.db.execute("PRAGMA cache_size=-8192")
         if activity:
             activity("Preparing rollout traces…")
+
+    def raw_record_refs(self) -> list[str]:
+        """Return raw JSONL references needed for rollouts in this archive."""
+        rows = self.db.execute(
+            "SELECT r.payload, "
+            "EXISTS(SELECT 1 FROM records e WHERE e.tbl = 'events' AND e.rollout = r.rollout) "
+            "FROM records r WHERE r.tbl = 'rollouts'"
+        ).fetchall()
+        refs: list[str] = []
+        for payload_raw, has_events in rows:
+            metadata = json.loads(payload_raw)
+            if metadata.get("record_schema") == "responses-api" or not has_events:
+                ref = str(metadata.get("raw_record_ref") or "")
+                if ref:
+                    refs.append(ref)
+        return refs
 
     def close(self):
         self.db.close()
@@ -591,22 +615,50 @@ class TraceArchive:
                 "execution": execution}
 
 
+def _accepts_keyword(func: Callable[..., Any], name: str) -> bool:
+    try:
+        params = inspect.signature(func).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.name == name or param.kind is inspect.Parameter.VAR_KEYWORD
+        for param in params
+    )
+
+
+def _is_corrupt_zip_archive_error(exc: BaseException) -> bool:
+    return isinstance(exc, DataApiError) and isinstance(exc.__cause__, _CORRUPT_ZIP_CAUSES)
+
+
+def _is_splittable_trace_export_error(exc: BaseException) -> bool:
+    if _is_corrupt_zip_archive_error(exc):
+        return True
+    return isinstance(exc, DataApiError) and getattr(exc, "status", None) == 503
+
+
 class TraceArchives:
     """Cache bounded selections independently and keep only one index open."""
 
     def __init__(self, root: Path, *, api: DataApiClient, run_id: str,
                  identities: list[tuple[str, int]], whole_run: bool,
                  progress: Callable[[int, int | None], None] | None = None,
-                 activity: Callable[[str], None] | None = None) -> None:
+                 activity: Callable[[str], None] | None = None,
+                 corrupt_zip_retries: int = CORRUPT_ARCHIVE_RETRIES,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
         self.root, self.api, self.run_id, self.progress = root, api, run_id, progress
         self.activity = activity
-        self.selections = [None] if whole_run else _selection_batches(api, run_id, identities)
+        self._identities = list(identities)
+        self._corrupt_zip_retries = max(0, corrupt_zip_retries)
+        self._sleep = sleep
+        self.selections: list[list[tuple[str, int]] | None] = (
+            [None] if whole_run else _selection_batches(api, run_id, identities)
+        )
         self.locations = ({identity: 0 for identity in identities} if whole_run else {
             identity: index
             for index, selection in enumerate(self.selections) for identity in selection
         })
         self.exports: list[dict] = []
-        self._exported: set[int] = set()
+        self._exported: set[tuple[int, str]] = set()
         self.current: TraceArchive | None = None
         self.current_index: int | None = None
         self.digest = ""
@@ -618,6 +670,87 @@ class TraceArchives:
         if self.current is not None:
             self.current.close()
 
+    def current_raw_record_refs(self) -> list[str]:
+        """Return raw JSONL references needed for rollouts in the currently open batch."""
+        return self.current.raw_record_refs() if self.current is not None else []
+
+    def _split_selection(self, index: int) -> bool:
+        """Bisect a failing selection batch in place without renumbering prior batches."""
+        selection = self.selections[index]
+        if selection is None:
+            if len(self._identities) <= 1:
+                return False
+            sub_batches = _selection_batches(self.api, self.run_id, self._identities)
+            if len(sub_batches) <= 1:
+                mid = len(self._identities) // 2
+                sub_batches = [self._identities[:mid], self._identities[mid:]]
+            batch_len = len(self._identities)
+        else:
+            if len(selection) <= 1:
+                return False
+            mid = len(selection) // 2
+            sub_batches = [selection[:mid], selection[mid:]]
+            batch_len = len(selection)
+        self.selections[index] = sub_batches[0]
+        for identity in sub_batches[0]:
+            self.locations[identity] = index
+        for extra in sub_batches[1:]:
+            new_index = len(self.selections)
+            self.selections.append(extra)
+            for identity in extra:
+                self.locations[identity] = new_index
+        if self.activity:
+            sizes = " + ".join(str(len(batch)) for batch in sub_batches)
+            self.activity(
+                f"Trace export failed for {batch_len} rollouts; "
+                f"splitting into smaller batches ({sizes})…"
+            )
+        return True
+
+    def _can_split(self, index: int) -> bool:
+        selection = self.selections[index]
+        return len(self._identities) > 1 if selection is None else len(selection) > 1
+
+    def _open_archive_for(self, task: str, repeat: int) -> None:
+        corrupt_attempts = 0
+        while True:
+            index = self.locations[(task, repeat)]
+            selection = self.selections[index]
+            suffix = hashlib.sha256(json.dumps(selection).encode()).hexdigest()[:16]
+            path = self.root if len(self.selections) == 1 else self.root / f"batch-{suffix}"
+            try:
+                archive = TraceArchive(
+                    path, api=self.api, run_id=self.run_id,
+                    progress=self.progress, rollouts=selection, activity=self.activity,
+                    retry_503=not self._can_split(index),
+                )
+            except (DataApiError, InvalidTraceArchive) as exc:
+                if _is_splittable_trace_export_error(exc) and self._split_selection(index):
+                    corrupt_attempts = 0
+                    continue
+                if (
+                    _is_corrupt_zip_archive_error(exc)
+                    and corrupt_attempts < self._corrupt_zip_retries
+                ):
+                    corrupt_attempts += 1
+                    delay = min(2.0 * (2 ** (corrupt_attempts - 1)), 8.0)
+                    if self.activity:
+                        self.activity(
+                            f"Trace archive was incomplete; retrying in {delay:g}s "
+                            f"(attempt {corrupt_attempts}/{self._corrupt_zip_retries})…"
+                        )
+                    self._sleep(delay)
+                    continue
+                raise
+            self.current = archive
+            self.current_index = index
+            self.digest = archive.digest
+            export_key = (index, self.digest)
+            if export_key not in self._exported:
+                self.exports.append({"sha256": self.digest, "rollouts": selection})
+                self._exported.add(export_key)
+            return
+
     def rollout(self, task: str, repeat: int, *, lane: str) -> dict:
         index = self.locations[(task, repeat)]
         if index != self.current_index:
@@ -625,17 +758,8 @@ class TraceArchives:
                 self.current.close()
                 self.current = None
                 self.current_index = None
-            selection = self.selections[index]
-            suffix = hashlib.sha256(json.dumps(selection).encode()).hexdigest()[:16]
-            path = self.root if len(self.selections) == 1 else self.root / f"batch-{suffix}"
-            self.current = TraceArchive(path, api=self.api, run_id=self.run_id,
-                                        progress=self.progress, rollouts=selection,
-                                        activity=self.activity)
-            self.current_index = index
-            self.digest = self.current.digest
-            if index not in self._exported:
-                self.exports.append({"sha256": self.digest, "rollouts": selection})
-                self._exported.add(index)
+            self._open_archive_for(task, repeat)
+        assert self.current is not None
         return self.current.rollout(task, repeat, lane=lane)
 
 

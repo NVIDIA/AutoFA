@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -123,15 +124,19 @@ class DataApiClient:
         self, operation: Callable[[], Any], *, label: str,
         on_retry: Callable[[int, float], None] | None = None,
         redact_errors: bool = False,
+        retry_statuses: set[int] | frozenset[int] | None = None,
     ) -> Any:
         """Retry complete GETs; optionally report backoff and redact signed-URL errors."""
+        allowed_statuses = (
+            _RETRYABLE_HTTP_STATUS if retry_statuses is None else retry_statuses
+        )
         for attempt in range(self.max_attempts):
             retry_after = None
             try:
                 return operation()
             except urllib.error.HTTPError as exc:
                 status = exc.code
-                retryable = status in _RETRYABLE_HTTP_STATUS
+                retryable = status in allowed_statuses
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 try:
                     detail = "" if redact_errors else exc.read(300).decode(
@@ -452,6 +457,7 @@ class DataApiClient:
         *,
         progress: Callable[[int, int | None], None] | None = None,
         rollouts: list[tuple[str, int]] | None = None,
+        retry_503: bool = True,
     ) -> Path:
         """Download the run's trace tables ZIP, restarting interrupted transfers."""
         if rollouts is not None and not 1 <= len(rollouts) <= TRACE_EXPORT_MAX_ROLLOUTS:
@@ -465,7 +471,9 @@ class DataApiClient:
         ):
             raise ValueError("Trace export selection exceeds the safe encoded URL length")
         query = {"rollout": [f"{task}:{repeat}" for task, repeat in rollouts]} if rollouts else None
-        return self._download_export(run_id, "trace", dest, progress=progress, query=query)
+        return self._download_export(
+            run_id, "trace", dest, progress=progress, query=query, retry_503=retry_503,
+        )
 
     def trace_export_url(self, run_id: str, rollouts: list[tuple[str, int]]) -> str:
         """Build the encoded URL used for one selected trace export."""
@@ -477,6 +485,7 @@ class DataApiClient:
         self, run_id: str, name: str, dest: Path, *,
         progress: Callable[[int, int | None], None] | None,
         query: dict[str, Any] | None = None,
+        retry_503: bool = True,
     ) -> Path:
         url = self._url(f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/export/{name}", query)
         dest = Path(dest)
@@ -525,7 +534,7 @@ class DataApiClient:
                     with zipfile.ZipFile(tmp) as archive:
                         if "manifest.json" not in archive.namelist():
                             raise ValueError("Trace archive lacks manifest.json")
-            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            except (OSError, ValueError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
                 raise DataApiError(f"Invalid {name} export for run {run_id}: {exc}") from exc
 
         def attempt_download():
@@ -536,8 +545,11 @@ class DataApiClient:
                 raise
 
         try:
+            retry_statuses = None if retry_503 else (_RETRYABLE_HTTP_STATUS - {503})
             self._request_with_retries(
-                attempt_download, label=f"downloading {name} export for {run_id}",
+                attempt_download,
+                label=f"downloading {name} export for {run_id}",
+                retry_statuses=retry_statuses,
             )
             tmp.replace(dest)
         finally:

@@ -36,10 +36,10 @@ from .judge_guidance import (
     CANDIDATE_SCHEMA,
     CITATION_REFERENCE_GUIDE_INSTRUCTIONS,
     CRITERIA_WINDOW_POLICY,
-    DETECTOR_POLICY,
     DETECTOR_RECONCILIATION_POLICY,
     DETECTOR_REVIEW_POLICY,
     DETECTOR_WINDOW_POLICY,
+    HTTP_DETECTOR_POLICY,
     OBSERVATION_SCHEMA,
     VERDICT_WINDOW_POLICY,
     detector_questions,
@@ -435,7 +435,7 @@ class Detector:
             ),
             "provider_configuration_sha256": provider_sha256,
             "detector_policy_sha256": hashlib.sha256(
-                DETECTOR_POLICY.encode("utf-8")
+                HTTP_DETECTOR_POLICY.encode("utf-8")
             ).hexdigest(),
             "review_policy_sha256": (
                 hashlib.sha256(DETECTOR_REVIEW_POLICY.encode("utf-8")).hexdigest()

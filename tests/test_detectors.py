@@ -28,6 +28,12 @@ from autofa.detectors.detector import (
     resolve_leaf,
 )
 from autofa.detectors.evidence import DetectorEvidenceView
+from autofa.detectors.judge_guidance import (
+    AGENTIC_DETECTOR_INSTRUCTIONS,
+    DETECTOR_POLICY,
+    HTTP_DETECTOR_POLICY,
+    judge_instructions,
+)
 from autofa.detectors.record import (
     append_detection,
     completed_detection_identities,
@@ -667,6 +673,29 @@ def test_agentic_detector_submits_a_cited_verdict_through_evidence_tools() -> No
     assert result.review_status == "screened_only"
     assert result.windowed is True
     assert result.window_count == 2
+    assert "citation_reference_guide" not in session["system_prompt"]
+
+
+def test_agentic_detector_instructions_exclude_http_citation_reference_guide() -> None:
+    assert "citation_reference_guide" not in DETECTOR_POLICY
+    assert "citation_reference_guide" not in AGENTIC_DETECTOR_INSTRUCTIONS
+    assert "event_ref" not in AGENTIC_DETECTOR_INSTRUCTIONS
+    assert "artifact_ref" not in AGENTIC_DETECTOR_INSTRUCTIONS
+    assert "cite tools" in AGENTIC_DETECTOR_INSTRUCTIONS
+    assert "citation_ids" in AGENTIC_DETECTOR_INSTRUCTIONS
+
+    for instructions in (
+        judge_instructions(),
+        judge_instructions(windowed=True),
+        judge_instructions(windowed=True, has_criteria=True),
+        judge_instructions(review=True),
+        judge_instructions(reconciliation=True),
+    ):
+        assert instructions.startswith(HTTP_DETECTOR_POLICY)
+        assert (
+            "copy event_ref and artifact_ref values exactly from citation_reference_guide"
+            in instructions
+        )
 
 
 def test_agentic_criteria_detector_derives_verdict_from_witnesses() -> None:
