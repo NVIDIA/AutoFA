@@ -103,6 +103,33 @@ def _gym_run(tmp_path: Path, rewards: tuple[float, ...]) -> Path:
     return run
 
 
+def _harbor_run(tmp_path: Path) -> Path:
+    """A Harbor job with one failed trial."""
+    run = tmp_path / "harbor"
+    trial = run / "trial"
+    (trial / "agent").mkdir(parents=True)
+    (run / "config.json").write_text(json.dumps({
+        "jobs_dir": "jobs", "agents": [{"name": "agent", "model_name": "harbor-model"}],
+    }))
+    (trial / "result.json").write_text(json.dumps({
+        "task_name": "harbor/task", "started_at": "2026-01-01T00:00:00Z",
+        "agent_info": {"name": "agent", "model_info": {"name": "harbor-model"}},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }))
+    (trial / "agent" / "trajectory.json").write_text(json.dumps({
+        "schema_version": "ATIF-v1.6",
+        "steps": [
+            {"step_id": 1, "source": "user", "message": "Write hello to out.txt"},
+            {"step_id": 2, "source": "agent", "message": "Writing",
+             "tool_calls": [{"tool_call_id": "call-a", "function_name": "bash",
+                             "arguments": {"command": "echo hi > out.txt"}}],
+             "observation": {"results": [{"source_call_id": "call-a", "content": ""}]}},
+            {"step_id": 3, "source": "agent", "message": "Finished"},
+        ],
+    }))
+    return run
+
+
 def _prefetch(tmp_path: Path, rewards: tuple[float, ...]) -> tuple[Path, Path]:
     """Cache the evidence of a local run and return the cache and its saved selection."""
     cache = tmp_path / "evidence"
@@ -1627,3 +1654,16 @@ def test_deferred_agentic_preflight_uses_codex_endpoint_without_login(monkeypatc
     )
     assert "base_url" not in _agentic_judge(login_provider)
     assert login_provider.configuration_sha256() != provider.configuration_sha256()
+
+
+def test_local_harbor_prefetch_reads_the_conversation_lane(tmp_path) -> None:
+    cache = tmp_path / "evidence"
+    run = _harbor_run(tmp_path)
+    assert cli.main(["--input", str(run), "--all", "--cache", str(cache), "--prefetch-only"]) == 0
+
+    [prepared] = [json.loads(path.read_text()) for path in cache.glob("*/*.json")]
+    assert prepared["status"] == "prepared"
+    assert prepared["lane"] == "trace"
+    coverage = prepared["incident"]["evidence"][0]["observation"]["coverage"]
+    assert coverage["observed_events"] == coverage["declared_events"] > 0
+    assert coverage["observed_tool_calls"] == 1
