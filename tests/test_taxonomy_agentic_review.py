@@ -263,6 +263,83 @@ def test_agentic_trace_tools_reuse_normalized_evalrdl_navigation() -> None:
     assert resource_citation["resource"] == "prompt_messages"
 
 
+def test_read_trace_step_schema_constraints_match_server_validation() -> None:
+    source = {"trace": {
+        "execution": {
+            "rollout": {"run_id": "run", "task_id": "task", "repeat": 0},
+            "events": [],
+            "artifacts": [],
+        },
+        "steps": [
+            {
+                "step_id": 0,
+                "source": "assistant",
+                "reasoning_content": "plan",
+                "message": "answer",
+                "observation": "result",
+                "tool_calls": [{"name": "search", "arguments": {"q": "x"}}],
+                "metadata": {"turn": 1},
+                "parts": [{"type": "text", "text": "answer"}],
+            }
+        ],
+    }}
+    review = _review(artifact_source=source)
+    read_spec = next(spec for spec in review.specs() if spec[0] == "read_trace_step")
+    schema = read_spec[2]
+    props = schema["properties"]
+
+    assert schema["required"] == ["step_index", "field"]
+    assert schema["additionalProperties"] is False
+    assert props["field"]["type"] == "string"
+    assert props["field"]["enum"] == list(agentic_review.TRACE_STEP_FIELDS)
+    assert "tool:<index>" in props["field"]["description"]
+    assert "tool_calls" in props["field"]["description"]
+    assert "tool_calls" in read_spec[1]
+    assert "tool:<index>" in read_spec[1]
+
+    cite_spec = next(spec for spec in review.specs() if spec[0] == "cite_trace")
+    cite_props = cite_spec[2]["properties"]
+    assert cite_props["step_index"] == {"type": "integer", "minimum": 1}
+    assert cite_props["field"] == {
+        "type": "string",
+        "enum": list(agentic_review.TRACE_STEP_FIELDS),
+    }
+    assert cite_props["offset"] == {"type": "integer", "minimum": 0}
+    assert props["field"]["enum"] == [
+        "reasoning", "message", "observation", "tool_calls", "metadata", "parts",
+    ]
+    assert props["step_index"] == {"type": "integer", "minimum": 1}
+    assert props["offset"] == {"type": "integer", "minimum": 0}
+    assert props["limit"] == {"type": "integer", "minimum": 1, "maximum": 20_000}
+
+    for field_name in props["field"]["enum"]:
+        result = review.read_trace_step(
+            step_index=props["step_index"]["minimum"],
+            field=field_name,
+            offset=props["offset"]["minimum"],
+            limit=props["limit"]["maximum"],
+        )
+        assert result["field"] == field_name
+        assert result["step_index"] == 1
+
+    assert review.read_trace_step(1, "message", offset=0, limit=1)["text"] == "a"
+
+    with pytest.raises(ValueError, match="field must be reasoning, message, observation"):
+        review.read_trace_step(1, "unknown")
+    with pytest.raises(ValueError, match="use 'tool_calls' for 'tool:<index>' sections"):
+        review.read_trace_step(1, "tool:0")
+    with pytest.raises(ValueError, match="use 'tool_calls' for 'tool:<index>' sections"):
+        review.read_trace_step(1, "tool")
+    with pytest.raises(ValueError, match="step_index must be a positive integer"):
+        review.read_trace_step(0, "message")
+    with pytest.raises(ValueError, match="offset must be a non-negative integer"):
+        review.read_trace_step(1, "message", offset=-1)
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_trace_step(1, "message", limit=0)
+    with pytest.raises(ValueError, match="limit must be an integer between 1 and 20000"):
+        review.read_trace_step(1, "message", limit=20_001)
+
+
 def test_list_trace_events_summarizes_large_nested_event_fields() -> None:
     source = {"trace": {
         "execution": {

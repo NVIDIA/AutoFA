@@ -77,6 +77,14 @@ SEARCH_TRACE_FIELDS = (
     "observation",
     "tool",
 )
+TRACE_STEP_FIELDS = (
+    "reasoning",
+    "message",
+    "observation",
+    "tool_calls",
+    "metadata",
+    "parts",
+)
 
 
 class EvidenceBudgetExhausted(ValueError):
@@ -819,8 +827,13 @@ class TaxonomyEvidenceReview:
             return str(step.get(field_name) or "")
         if field_name in {"tool_calls", "metadata", "parts"}:
             return _canonical(step.get(field_name) or ([] if field_name != "metadata" else {}))
+        hint = (
+            "; use 'tool_calls' for 'tool:<index>' sections"
+            if field_name == "tool" or field_name.startswith("tool:")
+            else ""
+        )
         raise ValueError(
-            "field must be reasoning, message, observation, tool_calls, metadata, or parts"
+            f"field must be {', '.join(TRACE_STEP_FIELDS[:-1])}, or {TRACE_STEP_FIELDS[-1]}{hint}"
         )
 
     def read_trace_step(
@@ -1840,13 +1853,22 @@ class TaxonomyEvidenceReview:
             ),
             (
                 "read_trace_step",
-                "Read one exact normalized step field with tool-result relationships.",
+                "Read one exact normalized step field with tool-result relationships. "
+                'Use field="tool_calls" for "tool:<index>" sections from '
+                "search_trace or trace_context.",
                 _schema(
                     {
-                        "step_index": integer,
-                        "field": string,
-                        "offset": integer,
-                        "limit": integer,
+                        "step_index": {"type": "integer", "minimum": 1},
+                        "field": {
+                            "type": "string",
+                            "enum": list(TRACE_STEP_FIELDS),
+                            "description": (
+                                'Normalized step field to read; use "tool_calls" for '
+                                '"tool:<index>" sections reported by search_trace or trace_context.'
+                            ),
+                        },
+                        "offset": {"type": "integer", "minimum": 0},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 20_000},
                     },
                     ["step_index", "field"],
                 ),
@@ -1897,10 +1919,10 @@ class TaxonomyEvidenceReview:
                 "Cite exact normalized trace text already read with read_trace_step.",
                 _schema(
                     {
-                        "step_index": integer,
-                        "field": string,
+                        "step_index": {"type": "integer", "minimum": 1},
+                        "field": {"type": "string", "enum": list(TRACE_STEP_FIELDS)},
                         "quote": string,
-                        "offset": integer,
+                        "offset": {"type": "integer", "minimum": 0},
                     },
                     ["step_index", "field", "quote"],
                 ),
