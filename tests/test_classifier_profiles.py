@@ -7,6 +7,7 @@ import asyncio
 import json
 import tomllib
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -525,6 +526,102 @@ def test_availability_controls_cannot_regress_or_assign_grades(rt):
     rt.run.round += 1
     assert not compare(action='recover')['recovered']
     assert len(rt.calls) == count  # A round change grants no new attempt.
+
+
+def test_provider_budget_recovery_only_tries_the_selected_profile(rt, monkeypatch):
+    from autofa.session import detector_service
+
+    _block_service(rt)
+    original = detector_service.infrastructure_block
+
+    def budget_incident(runtime):
+        incident = original(runtime)
+        return {**incident, "active": {**incident["active"], "category": "provider_budget"}}
+
+    def still_unavailable(request):
+        raise ConnectionError("Baseline unavailable")
+
+    monkeypatch.setattr(detector_service, "infrastructure_block", budget_incident)
+    rt.dispatch_hook = still_unavailable
+    result = compare(action="recover")
+    assert not result["recovered"]
+    assert rt.config.feature_model == "base"
+    assert not rt.run.classifier_profile_settings
+    assert set(rt.calls) == {"base"}
+
+
+@pytest.mark.parametrize("startup", [False, True])
+@pytest.mark.parametrize("capped_profile", ["base", "strong"])
+def test_new_provider_budget_rejection_stops_recovery(rt, startup, capped_profile):
+    from autofa.session.classifier_recovery import recover_classifier
+    from autofa.session.detector_service import detector_service_status
+
+    _block_service(rt)
+
+    def rejected(request):
+        if request["model"] != capped_profile:
+            raise ConnectionError("Selected route unavailable")
+        error = RuntimeError("Provider budget rejected")
+        error.status_code = 422
+        error.body = {"error": {"type": "budget_exceeded", "code": "422"}}
+        raise error
+
+    rt.dispatch_hook = rejected
+    result = recover_classifier(rt, startup=True) if startup else compare(action="recover")
+    assert not result["recovered"] and result["status"] == "infrastructure_blocked"
+    assert "budget" in result["next_action"].lower()
+    assert rt.config.feature_model == "base" and not rt.run.classifier_profile_settings
+    assert rt.calls == (["base"] if capped_profile == "base" else ["base", "strong"])
+    saved = json.loads((rt.run.run_dir() / "classifier_availability_recovery.json").read_text())
+    assert saved["attempts"][-1]["diagnostic"]["type"] == "budget_exceeded"
+    if capped_profile == "base":
+        assert detector_service_status(rt.run.run_dir())["active"]["category"] == "provider_budget"
+
+
+def test_provider_budget_rejections_allow_recovery_after_restoration(rt, monkeypatch):
+    from autofa.session import classifier_recovery
+    from autofa.session.detector_service import detector_service_status
+
+    now = datetime.now(UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(classifier_recovery, "datetime", Clock)
+    _block_service(rt)
+
+    def rejected(request):
+        error = RuntimeError("Provider budget rejected")
+        error.status_code = 422
+        error.body = {"error": {"type": "budget_exceeded"}}
+        raise error
+
+    rt.dispatch_hook = rejected
+    path = rt.run.run_dir() / classifier_recovery.STATE_FILE
+    for expected_calls in (1, 2):
+        assert not compare(action="recover")["recovered"]
+        saved = json.loads(path.read_text())
+        assert saved["model_calls"] == len(rt.calls) == expected_calls
+        assert len(saved["attempts"]) == expected_calls
+        # A repeated request during the saved cooldown must make no model calls.
+        assert not compare(action="recover")["recovered"]
+        assert json.loads(path.read_text()) == saved
+        assert len(rt.calls) == expected_calls
+        now += timedelta(seconds=31)
+
+    rt.dispatch_hook = None
+    rt.outputs["base"] = ["yes", "no"]
+    result = compare(action="recover")
+    assert result["recovered"] and result["status"] == "service_recovered"
+    assert rt.config.feature_model == "base" and not rt.run.classifier_profile_settings
+    assert rt.calls == ["base"] * 4
+    recovered = json.loads(path.read_text())
+    assert recovered["model_calls"] == 4 and len(recovered["attempts"]) == 3
+    assert recovered["attempts"][:2] == saved["attempts"]
+    assert len({row["id"] for row in recovered["attempts"]}) == 3
+    assert not detector_service_status(rt.run.run_dir())["infrastructure_blocked"]
 
 
 def test_recovery_preserves_user_stop_and_existing_round_budget(rt):
