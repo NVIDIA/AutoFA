@@ -220,6 +220,16 @@ uv run autofa supervise finalize --run RUN_ID
 ```
 
 Wait for the active discovery process to release its lock before invoking `finalize`.
+For LLM detectors, a fresh finalizer can recheck a previously verified endpoint
+before comparing evaluation settings. Refreshing a capped evaluation uses its original
+row limit. If that limit exceeds the current `max_eval_limit`, refresh stops before replacing
+the saved scores and asks you to restore a compatible maximum. A round checkpoint retains
+a completed full review when the cohort, evidence, review policy and verdicts still match
+the full review.
+
+If a routing or review change invalidates a skip during final selection, the finalizer
+refreshes and reconsiders that detector. Skips whose evidence remains current are retained.
+
 Finalization reuses the native full-scoring/review checkpoints and preserves discovery
 rounds. It records selected/skipped detectors, unresolved evidence and retained-result
 completion separately. It does not publish automatically. A numerical target can remain
@@ -269,6 +279,10 @@ Use `autofa preflight classifiers --help` to inspect or explicitly configure per
 classifier alternatives. Native comparison/adoption retains controls, budgets and judge
 routing, and requires fresh scoring. Provider and image-delivery problems are distinct
 from negative detector predictions.
+
+Provider-budget rejections pause recovery on the selected route. They retain the retry
+cooldown and model-call accounting but do not consume the route's recovery-attempt limit,
+so recovery can probe that route again after its provider allowance is restored.
 
 The native contribution tools preview unscored transfers, register external example
 exposure, retain authorship/edit history, and record source-audit disputes. Existing-name

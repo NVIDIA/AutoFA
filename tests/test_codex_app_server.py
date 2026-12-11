@@ -107,7 +107,11 @@ for line in sys.stdin:
             environments = None if params.get('model') == 'old-cli' else []
             busy = os.environ.get('AUTOFA_TEST_COMPACT_MODE') == 'busy'
             thread_status = 'active' if busy else 'idle'
+            ephemeral = params.get('ephemeral', False)
+            if params.get('model') == 'ignores-ephemeral':
+                ephemeral = False
             reply(request, {'thread': {'id':'thread-1', 'environments': environments,
+                                      'ephemeral': ephemeral,
                                       'status': {'type': thread_status}},
                             'sandbox': {'type':'readOnly'}})
     elif method == 'thread/compact/start':
@@ -649,6 +653,71 @@ def test_request_error_and_eof_are_reported(fake_codex, model, code, retryable):
     assert result.error_code == code
     assert result.retryable is retryable
     assert "SECRET_TOKEN" not in result.error
+
+
+@pytest.mark.parametrize("model,ok", [("judge", True), ("ignores-ephemeral", False)])
+@pytest.mark.parametrize("endpoint", [
+    None, LLMEndpoint("https://gateway.example/v1", "none", "", {}),
+], ids=["login", "endpoint"])
+def test_ephemeral_review_verifies_server_before_model_turn(
+    fake_codex, monkeypatch, model, ok, endpoint,
+):
+    monkeypatch.setenv("AUTOFA_CODEX_EPHEMERAL_REVIEW", "1")
+    monkeypatch.setenv("AUTOFA_HOME", str(fake_codex[0].parent / "autofa-home"))
+    result = asyncio.run(run_codex_turn(**_args(
+        fake_codex, model=model, prompt="plain", endpoint=endpoint,
+    )))
+    started, = _sent(fake_codex, "thread/start")
+    assert started["ephemeral"] is True and started["environments"] == []
+    assert bool(_sent(fake_codex, "turn/start")) is ok
+    assert (result.status == "completed") is ok
+    if not ok:
+        assert result.error_code == "ephemeralReviewUnsupported"
+    startup, = [m for m in _messages(fake_codex[1]) if "argv" in m]
+    assert not any(arg.startswith("sqlite_home=") for arg in startup["argv"])
+    if endpoint is not None:
+        assert startup["provider"]["base_url"] == endpoint.base_url
+        assert startup["provider"]["model_provider"] == "autofa"
+
+
+@pytest.mark.parametrize("endpoint", [
+    None, LLMEndpoint("https://gateway.example/v1", "none", "", {}),
+], ids=["login", "endpoint"])
+def test_ephemeral_review_continues_only_its_live_connection(fake_codex, monkeypatch, endpoint):
+    monkeypatch.setenv("AUTOFA_CODEX_EPHEMERAL_REVIEW", "1")
+    monkeypatch.setenv("AUTOFA_HOME", str(fake_codex[0].parent / "autofa-home"))
+
+    async def review():
+        async with CodexTurnConnection() as connection:
+            args = _args(fake_codex, prompt="plain", connection=connection, endpoint=endpoint)
+            first = await run_codex_turn(**args)
+            assert first.status == "completed"
+            second = await run_codex_turn(**args, resume=first.thread_id)
+            assert second.status == "completed"
+            other = LLMEndpoint("https://other-gateway.example/v1", "none", "", {})
+            with pytest.raises(ValueError, match="cannot change its isolated configuration"):
+                await run_codex_turn(**{**args, "endpoint": other}, resume=first.thread_id)
+            monkeypatch.setenv("AUTOFA_CODEX_EPHEMERAL_REVIEW", "0")
+            with pytest.raises(ValueError, match="cannot change its isolated configuration"):
+                await run_codex_turn(**args, resume=first.thread_id)
+
+    asyncio.run(review())
+    assert len(_sent(fake_codex, "thread/start")) == 1
+    assert not _sent(fake_codex, "thread/resume")
+    assert len(_sent(fake_codex, "turn/start")) == 2
+    startup, = [m for m in _messages(fake_codex[1]) if "argv" in m]
+    assert not any(arg.startswith("sqlite_home=") for arg in startup["argv"])
+    if endpoint is not None:
+        assert startup["provider"]["base_url"] == endpoint.base_url
+        assert startup["provider"]["model_provider"] == "autofa"
+
+
+def test_ephemeral_review_rejects_persisted_resume(fake_codex, monkeypatch):
+    monkeypatch.setenv("AUTOFA_CODEX_EPHEMERAL_REVIEW", "1")
+    result = asyncio.run(run_codex_turn(**_args(fake_codex, resume="old-thread")))
+    assert result.error_code == "restrictedToolsUnsupported"
+    assert not _sent(fake_codex, "thread/resume")
+    assert not _sent(fake_codex, "turn/start")
 
 
 def test_restricted_fresh_turn_isolates_codex_state(fake_codex):
