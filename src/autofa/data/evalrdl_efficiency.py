@@ -299,6 +299,14 @@ def collect_evalrdl_efficiency(run: Any, pricing: dict[str, Any] | None = None) 
             )
             for name, frame in combined.items()
         }
+    if tables:
+        dataset = tables[0].parent / "dataset.parquet"
+        if dataset.exists() and "analysis_task" in pl.read_parquet_schema(dataset):
+            keys = {"problem_id": "task_id", "run_idx": "repeat"}
+            columns = [*keys, "analysis_task", "analysis_condition"]
+            labels = pl.read_parquet(dataset, columns=columns).rename(keys)
+            combined["rollouts"] = combined["rollouts"].join(labels, on=list(keys.values()),
+                                                              how="left", validate="1:1")
     return _summarize(
         combined["rollouts"],
         combined["events"],
@@ -482,7 +490,19 @@ def _summarize(
         payload["warnings"] = ["EvalRDL rollouts are empty, so no efficiency metrics were computed."]
         return payload
 
-    scored = _scored(rollouts)
+    analysis = rollouts
+    conditions = []
+    if "analysis_condition" in rollouts.columns:
+        rollouts = rollouts.sort("repeat", "task_id")
+        # A raw trial key can equal another rollout's task hash.
+        analysis = rollouts.with_columns(
+            pl.coalesce(pl.lit("task:") + pl.col("analysis_task"),
+                        pl.lit("trial:") + pl.col("task_id")).alias("task_id"),
+            pl.coalesce("analysis_condition", "task_id").alias("analysis_condition"),
+        ).with_columns((pl.col("task_id").cum_count().over("task_id", "analysis_condition") - 1)
+                       .alias("repeat"))
+        conditions = analysis.partition_by("analysis_condition", maintain_order=True)
+    scored = _scored(analysis)
     has_agent_activity = _has_agent_activity(rollouts, tool_calls)
     agent_metrics = {"n_turns", "n_tool_calls"}
     catalog = [
@@ -576,11 +596,25 @@ def _summarize(
     payload["n_items"] = rollouts.height
     payload["pricing"] = pricing
     payload.update(scored["counts"])
+    if len(conditions) > 1:
+        notice = "Significance testing was skipped because the rollouts span multiple conditions."
+        warnings.append(notice)
+        payload["alerts"].append(notice)  # The HTML report shows alerts alongside provenance.
+        payload.update(best_of_n=None, best_of_label="See conditions")
+        for part in conditions:
+            c = _scored(part)["counts"]
+            success = f"{c['best_of_n']:.0%}" if c["best_of_n"] is not None else "unscored"
+            label = part["analysis_condition"][0]
+            model, _, digest = label.rpartition(" / ")
+            if model:
+                label = f"{model} ({digest[:8]})"
+            payload["alerts"].append(f"{label} · {c['best_of_label']} {success} · "
+                                     f"{c['n_pass']} passed, {c['n_fail']} failed")
     scored_attempts = payload["n_pass"] + payload["n_fail"]
     payload["accuracy"] = (
         payload["n_pass"] / scored_attempts if scored_attempts else None
     )
-    if payload["best_of_n"] is None:
+    if not scored_attempts:
         warnings.append("EvalRDL did not record rollout reward, so pass rate was not computed.")
     payload["warnings"] = warnings
     payload["has_agent_activity"] = has_agent_activity
@@ -592,21 +626,25 @@ def _summarize(
             continue
         source = pricing["source"] if name == _SIMULATED_COST[0] else "evalrdl"
         metric, sample = _metric_summary(
-            name, label, unit, series, scored["groups"], rollouts, source=source
+            name, label, unit, series, scored["groups"], analysis, source=source,
+            compare=len(conditions) <= 1
         )
         metrics.append(metric)
         samples[name] = sample
     payload["metrics"] = metrics
     if not metrics and scored_attempts == 0:
-        payload["alerts"] = [
+        payload["alerts"].append(
             "This EvalRDL import contains rollout identities, but no scored results "
             "or efficiency measurements. The selected export does not include the "
             "full rollout records needed to build this report."
-        ]
+        )
     payload["_samples"] = samples
     payload["_attempts"] = {
         "task_id": [str(task) for task in rollouts["task_id"].to_list()],
         "repeat": [int(repeat or 0) for repeat in rollouts["repeat"].to_list()],
+        "analysis_task_id": analysis["task_id"].to_list(),
+        "analysis_repeat": analysis["repeat"].to_list(),
+        "compare": len(conditions) <= 1,
         "groups": scored["groups"],
         "values": {
             name: values[name].to_list() for name in CARD_METRICS if name in values
@@ -617,7 +655,7 @@ def _summarize(
         if has_agent_activity else []
     )
     payload["provenance"] = _provenance(
-        rollouts=rollouts,
+        rollouts=analysis,
         scored=scored,
         values=values,
         origins=origins,
@@ -700,7 +738,9 @@ def _provenance(
         present=scored_problems,
         total=total_problems,
         status="derived",
-        detail="Share of tasks with at least one passing scored rollout.",
+        detail=("Share of tasks with at least one passing scored rollout within each "
+                "evaluation condition." if "analysis_condition" in rollouts.columns else
+                "Share of tasks with at least one passing scored rollout."),
     )
 
     labels = {name: label for name, label, *_ in _METRICS}
@@ -1485,7 +1525,10 @@ def _scored(rollouts: pl.DataFrame) -> dict[str, Any]:
     problems = _problem_outcomes(rollouts, groups)
     best = [any(ok for _repeat, ok in rows) for rows in problems.values() if rows]
     repeats = {repeat for rows in problems.values() for repeat, _ok in rows}
-    width = max(repeats) + 1 if repeats else 1
+    label = f"best-of-{max(repeats) + 1 if repeats else 1}"
+    if "analysis_condition" in rollouts.columns and problems:
+        widths = {len(attempts) for attempts in problems.values()}
+        label = f"best-of-{widths.pop()}" if len(widths) == 1 else "Any pass (unequal attempts)"
     return {
         "groups": groups,
         "counts": {
@@ -1494,7 +1537,7 @@ def _scored(rollouts: pl.DataFrame) -> dict[str, Any]:
             "n_unscored": groups.count("unscored"),
             "n_problems": len(problems),
             "best_of_n": (sum(best) / len(best)) if best else None,
-            "best_of_label": f"best-of-{width}",
+            "best_of_label": label,
         },
     }
 
@@ -1531,6 +1574,7 @@ def _metric_summary(
     rollouts: pl.DataFrame,
     *,
     source: str = "evalrdl",
+    compare: bool = True,
 ) -> tuple[dict[str, Any], dict[str, list[float]]]:
     from collections import defaultdict
 
@@ -1564,7 +1608,7 @@ def _metric_summary(
         "pass": _stats(buckets["pass"]),
         "fail": _stats(buckets["fail"]),
     }
-    test = _problem_cluster_permutation_test(clusters, metric=name)
+    test = _problem_cluster_permutation_test(clusters, metric=name) if compare else None
     if test is not None:
         metric["permutation_test"] = test
     return metric, buckets
