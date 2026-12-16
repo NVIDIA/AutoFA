@@ -25,6 +25,7 @@ from typing import Any, BinaryIO
 
 import ijson
 
+from autofa import USER_AGENT
 from autofa.data.execution_policy import is_evaluation_record
 from autofa.data.json_stream import parse_json
 from autofa.data.remote_api import RAW_SLICE_BYTES, DataApiClient, DataApiError, whole_characters
@@ -236,7 +237,10 @@ def _fetch_s3_range(
             allow_loopback_http=allow_loopback_http and not initial_is_https,
         )
     )
-    req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{start + length - 1}"})
+    req = urllib.request.Request(
+        url,
+        headers={"Range": f"bytes={start}-{start + length - 1}", "User-Agent": USER_AGENT},
+    )
     with opener.open(req, timeout=timeout) as resp:
         data = resp.read()
     if len(data) != length:
@@ -468,9 +472,13 @@ def _source_file(
             progress(0, size)
         preparation_event("downloading_raw_source")
         try:
-            with urllib.request.urlopen(
-                api._url(endpoint + "/file", {"path": name}), timeout=api.timeout,
-            ) as response, temp.open("wb") as handle:
+            request = urllib.request.Request(
+                api._url(endpoint + "/file", {"path": name}),
+                headers={"User-Agent": USER_AGENT},
+            )
+            with urllib.request.urlopen(request, timeout=api.timeout) as response, temp.open(
+                "wb",
+            ) as handle:
                 while chunk := response.read(1024**2):
                     read += len(chunk)
                     if read > size:

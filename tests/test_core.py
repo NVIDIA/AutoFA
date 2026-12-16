@@ -121,6 +121,17 @@ def test_contingency_precision_unavailable_when_an_outcome_class_is_missing():
     assert s["specificity"] == pytest.approx(0.7)
 
 
+def test_contingency_recall_unavailable_when_no_failures_evaluated():
+    s = contingency(0, 3, 0, 7)  # no failures evaluated
+    assert s["recall"] is None and s["sensitivity"] is None
+    # Rates that only need the pass class are still reported.
+    assert s["fpr"] == pytest.approx(0.3)
+    assert s["specificity"] == pytest.approx(0.7)
+
+    s = contingency(0, 0, 0, 0)  # nothing evaluated
+    assert s["recall"] is None and s["fpr"] is None and s["specificity"] is None
+
+
 def test_contingency_two_class_precision_value_is_unchanged():
     s = contingency(8, 2, 2, 8)  # sensitivity = specificity = 0.8
     assert s["ppv_at_pi0"] == pytest.approx(12 / 19)
@@ -167,6 +178,22 @@ def test_streaming_accumulator_sampled_finalize_tolerates_missing_pass_class():
     assert row["sampled"] is True
     assert row["fpr"] is None and row["f1_at_pi0"] is None
     assert row["fpr_ci_low"] == 0.0 and row["fpr_ci_high"] == 1.0
+
+
+def test_streaming_accumulator_sampled_finalize_tolerates_missing_fail_class():
+    """Sampled finalize() feeds recall into the sampling intervals; with no
+    evaluated failures recall is unavailable (None) and is substituted with 0,
+    which against zero effective failures yields the full [0, 1] interval
+    instead of raising."""
+    acc = StreamingBucketAccumulator()
+    for i in range(3):
+        acc.update("flagged", is_correct=True, item_id=f"p{i}", weight=2.0)
+    rows = acc.finalize(sampled=True)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["sampled"] is True
+    assert row["recall"] is None and row["sensitivity"] is None
+    assert row["recall_ci_low"] == 0.0 and row["recall_ci_high"] == 1.0
 
 
 def test_pct_caught_from_cells_when_rate_withheld():
@@ -458,6 +485,45 @@ def test_library_roundtrip_keeps_composition_metadata(tmp_path):
     child = loaded.get("child")
     assert child.depends_on == ["parent"] and child.explains == "parent"
     assert child.meta == {"deps": {"parent": LONG_GRIND}}
+
+
+def test_library_load_marks_legacy_pass_only_rates_unavailable():
+    """Scores saved before the recall fix forced recall to 0.0 when no
+    failures were evaluated. Loading restores the unavailable state current
+    scoring writes, so saved and fresh detectors grade the same way."""
+    legacy = {
+        "a": 0.0, "b": 3.0, "c": 0.0, "d": 7.0,
+        "recall": 0.0, "sensitivity": 0.0, "ppv_at_pi0": 0.0,
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "legacy", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(legacy),
+    })
+    assert fn.scores["recall"] is None and fn.scores["sensitivity"] is None
+    assert fn.scores["ppv_at_pi0"] is None
+    metrics = extract_metrics(fn.scores)
+    assert metrics["coverage_available"] is False
+    assert metrics["normalized_precision_available"] is False
+
+    # Failures were evaluated and none caught: the zero is a measurement.
+    measured_zero = {
+        "a": 0.0, "b": 3.0, "c": 4.0, "d": 7.0,
+        "recall": 0.0, "sensitivity": 0.0, "ppv_at_pi0": 0.0,
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "measured", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(measured_zero),
+    })
+    assert fn.scores == measured_zero
+    assert extract_metrics(fn.scores)["coverage_available"] is True
+
+    # Without both failure cells, zero support cannot be confirmed.
+    no_cells = {"recall": 0, "a": 0, "b": 0, "n_items": 10, "evaluated": True}
+    fn = FeatureFunction.from_dict({
+        "name": "cell_less", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(no_cells),
+    })
+    assert fn.scores == no_cells
 
 
 def test_pareto_front_keeps_non_dominated_points():

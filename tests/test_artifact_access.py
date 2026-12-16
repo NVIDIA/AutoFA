@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from autofa import trace
+from autofa import USER_AGENT, trace
 from autofa.core.dependencies import digest
 from autofa.core.sandbox import run_detector
 from autofa.data import artifact_archive as archive
@@ -631,7 +631,10 @@ def test_redirect_drops_credentials_and_preserves_signed_storage_query():
         request, None, 302, "Found", {}, "https://storage.example/object?signature=source-issued",
     )
     assert redirected.full_url.endswith("?signature=source-issued")
-    assert redirected.header_items() == [("Accept", "application/octet-stream")]
+    assert redirected.header_items() == [
+        ("Accept", "application/octet-stream"),
+        ("User-agent", USER_AGENT),
+    ]
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "http://storage.example/object",

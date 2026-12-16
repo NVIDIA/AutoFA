@@ -94,11 +94,11 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
     n_fail = a_f + c_f
     n_pass = b_f + d_f
     n_flagged = a_f + b_f
-    sens = a_f / n_fail if n_fail else 0.0
+    sens = a_f / n_fail if n_fail else None
     spec = d_f / n_pass if n_pass else None
     fpr = b_f / n_pass if n_pass else None
     ppv_at_pi0 = None
-    if n_fail > 0 and spec is not None:
+    if sens is not None and spec is not None:
         denom = sens * REFERENCE_PI0 + (1.0 - spec) * (1.0 - REFERENCE_PI0)
         ppv_at_pi0 = (sens * REFERENCE_PI0 / denom) if denom > 0 else 0.0
     raw_ppv = a_f / n_flagged if n_flagged else 0.0
@@ -142,14 +142,14 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
         "n_flagged": float(n_flagged),
         # Share of ALL examples the function fires on (not just failures).
         "pct_caught": float(n_flagged / n) if n else 0.0,
-        "recall": float(sens),
-        "sensitivity": float(sens),
+        "recall": sens,
+        "sensitivity": sens,
         "specificity": spec,
         "fpr": fpr,
         # Standardized precision at π₀=0.30 — NOT raw corpus PPV.
         "ppv_at_pi0": ppv_at_pi0,
         "raw_ppv": float(raw_ppv),
-        "youden_j": (sens + spec - 1.0) if n_fail > 0 and spec is not None else None,
+        "youden_j": (sens + spec - 1.0) if sens is not None and spec is not None else None,
         "odds_ratio": odds_ratio,
         "or_ci_low": or_ci_low,
         "or_ci_high": or_ci_high,
@@ -440,7 +440,7 @@ class StreamingBucketAccumulator:
                 row["fisher_p"] = None
                 row.update(
                     interval_fields(
-                        recall=float(scores["recall"]),
+                        recall=float(scores["recall"] or 0.0),
                         raw_ppv=float(scores["raw_ppv"]),
                         n_eff_fail=n_eff_fail,
                         n_eff_flagged=n_eff_flagged,

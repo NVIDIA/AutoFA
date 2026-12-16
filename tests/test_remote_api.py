@@ -23,6 +23,7 @@ from prompt_toolkit.application import Application
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
+from autofa import USER_AGENT
 from autofa.config import Config
 from autofa.data import local_source
 from autofa.data.gym_adapter import materialize_eval_source
@@ -116,6 +117,15 @@ def test_catalog_requests_keep_lane_and_drop_empty_filters(monkeypatch):
     _urlopen(monkeypatch, lambda req, n: UrlResponse(json.dumps(payloads[req.full_url]).encode()))
     assert client.meta() == {"n_runs": 1}
     assert client.list_runs(benchmark="swe", harness="") == [{"run_id": "abc"}]
+
+
+def test_every_request_names_autofa_in_its_user_agent(monkeypatch):
+    calls, _ = _urlopen(monkeypatch, lambda req, n: UrlResponse(b'{"rows": []}'))
+    client = DataApiClient(API)
+    client.meta()
+    client.query_analytics("SELECT 1")
+    assert USER_AGENT.startswith("autofa/")
+    assert [c.get_header("User-agent") for c in calls] == [USER_AGENT, USER_AGENT]
 
 
 def test_artifact_text_hydration_is_bound_to_rollout_identity_and_bytes(monkeypatch):

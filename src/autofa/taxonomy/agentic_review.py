@@ -1741,9 +1741,12 @@ class TaxonomyEvidenceReview:
             ),
             (
                 "read_trace_event_field",
-                "Read one exact non-part field that list_trace_events summarized, such as "
-                "event_text or metadata. Use read_trace_event_part for part content and "
-                "read_trace_step for normalized step fields.",
+                "Read one exact non-part field present on an event returned by "
+                "list_trace_events (only pass a non-part key shown on that event, "
+                "typically when list_trace_events truncated it; some projections omit "
+                "optional fields). For event content use list_trace_events and "
+                "read_trace_event_part; for tool calls use read_trace_step "
+                "(field='tool_calls').",
                 _schema(
                     {
                         "lane": string,

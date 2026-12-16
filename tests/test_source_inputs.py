@@ -19,7 +19,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from autofa import trace
+from autofa import USER_AGENT, trace
 from autofa.core.sandbox import run_detector
 from autofa.data import source_inputs
 from autofa.data.input_view import compact_export_input_json, derive_input_fields, parsed_input
@@ -702,8 +702,9 @@ def test_raw_download_retries_body_from_zero(tmp_path, monkeypatch):
                 return chunk
             raise ConnectionResetError("reset")
 
-    def request(url, timeout):
-        calls.append(url)
+    def request(req, timeout):
+        calls.append(req.full_url)
+        assert req.get_header("User-agent") == USER_AGENT
         assert not partial.exists()
         return Interrupted(b"bad") if len(calls) == 1 else io.BytesIO(payload)
 

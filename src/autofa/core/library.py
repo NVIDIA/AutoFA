@@ -66,6 +66,7 @@ class FeatureFunction:
     def from_dict(cls, data: dict[str, Any]) -> FeatureFunction:
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         fn = cls(**{k: v for k, v in data.items() if k in known})
+        fn.scores = _unavailable_legacy_rates(fn.scores)
         if bundle := execution_bundle(fn):
             validate_bundle(bundle, source=fn.source)
         return fn
@@ -165,6 +166,33 @@ class FunctionLibrary:
         model = _safe_segment(self.model_id or "unknown")
         bench = _safe_segment(self.benchmark or "all")
         return Path(root) / model / bench / "library.json"
+
+
+def _unavailable_legacy_rates(scores: dict[str, Any]) -> dict[str, Any]:
+    """Restore unavailable rates in scores saved before the recall fix.
+
+    Older scoring forced recall to 0.0 when no failures were evaluated and
+    derived normalized precision from that placeholder. Saved scores carry
+    their contingency cells, so zero failure cells (a == c == 0) identify
+    the placeholder: mark the rates unavailable, as current scoring does.
+    A measured zero (failures evaluated, none caught) keeps its 0.0, and
+    scores without both cells cannot be confirmed either way.
+    """
+    if not isinstance(scores, dict):
+        return scores
+    a, c = scores.get("a"), scores.get("c")
+    if (not isinstance(a, (int, float)) or isinstance(a, bool)
+            or not isinstance(c, (int, float)) or isinstance(c, bool)
+            or a != 0 or c != 0):
+        return scores
+    keys = ("recall", "sensitivity", "ppv_at_pi0")
+    if not any(scores.get(key) == 0.0 for key in keys):
+        return scores
+    migrated = dict(scores)
+    for key in keys:
+        if migrated.get(key) == 0.0:
+            migrated[key] = None
+    return migrated
 
 
 def _safe_segment(s: str) -> str:

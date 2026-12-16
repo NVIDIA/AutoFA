@@ -6,5 +6,6 @@
 from __future__ import annotations
 
 __version__ = "0.1.0"
+USER_AGENT = f"autofa/{__version__}"
 
-__all__ = ["__version__"]
+__all__ = ["USER_AGENT", "__version__"]

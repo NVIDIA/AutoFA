@@ -24,6 +24,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
+from autofa import USER_AGENT
 from autofa.data.gym_adapter import converted_root
 from autofa.data.source_errors import SourceDataError as DataApiError
 from autofa.defaults import default_value
@@ -101,7 +102,9 @@ class _ArtifactRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise DataApiError("Unsupported or insecure artifact download redirect", status=501)
         # Do not reuse Authorization, cookies, proxy credentials, or request headers
         # on signed redirects to storage services, including same-origin redirects.
-        return urllib.request.Request(newurl, headers={"Accept": "application/octet-stream"})
+        return urllib.request.Request(
+            newurl, headers={"Accept": "application/octet-stream", "User-Agent": USER_AGENT},
+        )
 
 
 class DataApiClient:
@@ -189,7 +192,9 @@ class DataApiClient:
         on_retry: Callable[[int, float], None] | None = None,
     ) -> Any:
         url = self._url(path, query)
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(
+            url, headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        )
 
         def read_body():
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -208,7 +213,11 @@ class DataApiClient:
         url = self._url("/v1/analytics/query")
         req = urllib.request.Request(
             url, data=json.dumps({"sql": sql}).encode("utf-8"), method="POST",
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            },
         )
 
         def read_body():
@@ -404,8 +413,10 @@ class DataApiClient:
             raise ValueError("Invalid artifact source identity")
         identity = self._rollout_identity(run_id, task_id, repeat)
         path = f"/v1/rollouts/{identity}/artifacts/{artifact_idx}/download"
-        request = urllib.request.Request(self._url(path),
-                                         headers={"Accept": "application/octet-stream"})
+        request = urllib.request.Request(
+            self._url(path),
+            headers={"Accept": "application/octet-stream", "User-Agent": USER_AGENT},
+        )
         opener = urllib.request.build_opener(_ArtifactRedirectHandler())
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -492,7 +503,9 @@ class DataApiClient:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".partial")
         media_type = "application/vnd.apache.parquet" if name == "autofa" else "application/zip"
-        req = urllib.request.Request(url, headers={"Accept": media_type + ",*/*"})
+        req = urllib.request.Request(
+            url, headers={"Accept": media_type + ",*/*", "User-Agent": USER_AGENT},
+        )
 
         def download():
             # Every retry restarts the response and byte counter; never append to
