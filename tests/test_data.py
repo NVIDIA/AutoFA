@@ -139,6 +139,25 @@ def test_get_item_via_identity_index(tmp_path: Path):
     assert (path.parent / f"{path.stem}.autofa_id_index.json").is_file()
 
 
+def test_get_item_rejects_stale_location_after_row_reorder(tmp_path: Path):
+    path = tmp_path / "reordered.parquet"
+    rows = [
+        {"model_id": "m", "benchmark": "b", "problem_id": "A", "run_idx": 0,
+         "is_correct": False, "response_text": "answer from A"},
+        {"model_id": "m", "benchmark": "b", "problem_id": "B", "run_idx": 0,
+         "is_correct": True, "response_text": "answer from B"},
+    ]
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    dataset = Dataset(parquet_paths=[path])
+    dataset.identity_index()
+
+    pq.write_table(pa.Table.from_pylist(rows[::-1]), path)
+    result = get_item(dataset, "m|b|A|0", max_chars=None)
+    assert result["ok"] is True
+    assert result["item"]["_item_id"] == "m|b|A|0"
+    assert result["item"]["response_text"] == "answer from A"
+
+
 def test_iter_batches_and_peek_chunk_apply_the_benchmark_filter(tmp_path: Path):
     path = tmp_path / "tiny.parquet"
     _write_tiny_parquet(path, n=25)
