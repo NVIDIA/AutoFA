@@ -21,7 +21,8 @@ import pytest
 from autofa.behavior_policy import STRICTNESS_LABELS
 from autofa.core.library import FeatureFunction, FunctionLibrary
 from autofa.core.localisation import detector_hash
-from autofa.data.parquet_store import Dataset
+from autofa.data.parquet_store import Dataset, get_item, make_item_id
+from autofa.data.reference_data import canonical_export_url
 from autofa.mcp.tools_library import mechanism_prose_warning
 from autofa.metrics.association import contingency
 from autofa.metrics.claim_contract import JUDGE_CONTRACT_VERSION, build_claim_contract, claim_hash
@@ -71,6 +72,182 @@ def _sample_lib() -> FunctionLibrary:
             }],
         },
     )])
+
+
+@pytest.mark.parametrize(
+    ("harbor_indices", "expected_response"),
+    [
+        ([1], "trace 1"),
+        ([1, 2], None),
+        ([1, None], "trace None"),
+    ],
+    ids=["legacy-singleton", "ambiguous-legacy", "exact-id-wins"],
+)
+def test_saved_harbor_example_ids_use_unique_fallback(tmp_path, harbor_indices, expected_response):
+    path = tmp_path / "harbor.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {
+            "model_id": "m", "benchmark": "b", "run_idx": 0, "hb_problem_idx": index,
+            "is_correct": False, "response_text": f"trace {index}",
+        }
+        for index in harbor_indices
+    ]), path, row_group_size=1)
+    dataset = Dataset([path])
+    legacy_id = "m|b||0"
+    library = _sample_lib()
+    detector = library.functions[0]
+    detector.example_fail_ids = [legacy_id]
+    detector.scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+    point = get_item(dataset, legacy_id, max_chars=None)
+
+    if expected_response is None:
+        assert legacy_id not in items
+        assert point["ok"] is False
+    else:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == expected_response
+        assert point["item"]["_item_id"] == legacy_id
+        assert point["item"]["response_text"] == expected_response
+    assert get_item(dataset, "m|b|1|0", max_chars=None)["item"]["response_text"] == "trace 1"
+
+
+@pytest.mark.parametrize("ambiguous", [False, True], ids=["unique", "ambiguous"])
+def test_saved_path_free_harbor_example_in_mixed_dataset(tmp_path, ambiguous):
+    first, second = tmp_path / "first.parquet", tmp_path / "second.parquet"
+    shared = {"model_id": "m", "benchmark": "b", "run_idx": 0, "is_correct": False}
+    pq.write_table(pa.Table.from_pylist([
+        {**shared, "hb_problem_idx": 1, "response_text": "first trace"},
+    ]), first)
+    pq.write_table(pa.Table.from_pylist([
+        {
+            **shared,
+            "problem_id": None if ambiguous else "canonical",
+            "hb_problem_idx": 2,
+            "response_text": "second trace",
+        },
+    ]), second)
+    dataset = Dataset([first, second])
+    legacy_id = "m|b||0"
+    library = _sample_lib()
+    detector = library.functions[0]
+    detector.example_fail_ids = [legacy_id]
+    detector.scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+
+    if ambiguous:
+        assert legacy_id not in items
+    else:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == "first trace"
+    assert get_item(dataset, legacy_id, max_chars=None)["ok"] is False
+
+
+@pytest.mark.parametrize("link_mode", ["local", "prefer", "only"])
+@pytest.mark.parametrize("harbor_index", [1, 2], ids=["collision", "unique"])
+def test_mixed_report_requires_unique_path_free_example(tmp_path, link_mode, harbor_index):
+    harbor, canonical = tmp_path / "harbor.parquet", tmp_path / "canonical.parquet"
+    shared = {"model_id": "m", "benchmark": "b", "run_idx": 0, "is_correct": False}
+    canonical_row = {**shared, "problem_id": "1", "response_text": "canonical trace"}
+    pq.write_table(pa.Table.from_pylist([
+        {**shared, "hb_problem_idx": harbor_index, "response_text": "Harbor trace"},
+    ]), harbor)
+    pq.write_table(pa.Table.from_pylist([canonical_row]), canonical)
+    path_free = make_item_id(canonical_row)
+    qualified = make_item_id(canonical_row, canonical, include_source=True)
+    library = _sample_lib()
+    legacy_harbor = "m|b||0"
+    saved_ids = [path_free, qualified, legacy_harbor]
+    library.functions[0].example_fail_ids = saved_ids
+    library.functions[0].scores["buckets"][0]["example_fail_ids"] = saved_ids
+    reference = {
+        "run_id": "canonical",
+        "export_url": canonical_export_url("https://runs.example.test", "canonical"),
+        "parquet_path": str(canonical),
+    }
+    location = "https://runs.example.test/#/rollout/canonical/1/0"
+
+    for paths in ([harbor, canonical], [canonical, harbor]):
+        items = build_data(
+            library, dataset=Dataset(paths), reference_data=[reference],
+            prefer_source_links=link_mode == "prefer", source_links_only=link_mode == "only",
+        )["items"]
+
+        assert items[qualified]["source_data_url"] == location
+        if link_mode == "local":
+            assert items[qualified]["response_head"] == "canonical trace"
+        if link_mode == "only":
+            assert items[legacy_harbor]["source_data_url"] == ""
+        else:
+            assert items[legacy_harbor]["response_head"] == "Harbor trace"
+        if harbor_index == 2:
+            assert items[path_free]["source_data_url"] == location
+            if link_mode == "local":
+                assert items[path_free]["response_head"] == "canonical trace"
+        elif link_mode == "only":
+            assert items[path_free]["source_data_url"] == ""
+        else:
+            assert path_free not in items
+
+
+def test_source_qualified_legacy_harbor_id_without_core_fields(tmp_path):
+    first, second = tmp_path / "first.parquet", tmp_path / "second.parquet"
+    for index, path in enumerate((first, second), start=1):
+        pq.write_table(pa.Table.from_pylist([
+            {"hb_problem_idx": index, "response_text": f"trace {index}"},
+        ]), path)
+    dataset = Dataset([first, second])
+    legacy_id = make_item_id({}, first, include_source=True)
+
+    result = get_item(dataset, legacy_id, max_chars=None)
+
+    assert result["item"]["_item_id"] == legacy_id
+    assert result["item"]["response_text"] == "trace 1"
+
+
+@pytest.mark.parametrize(
+    "indices",
+    [[1], [0], [None], [""], [0, 1]],
+    ids=["positive", "zero", "null", "empty", "ambiguous"],
+)
+def test_saved_hash_based_harbor_example(tmp_path, indices):
+    path = tmp_path / "harbor.parquet"
+    response = "original trace"
+    pq.write_table(pa.Table.from_pylist([
+        {"hb_problem_idx": index, "response_text": response}
+        for index in indices
+    ]), path, row_group_size=1)
+    dataset = Dataset([path])
+    legacy_id = make_item_id({"response_text": response}, path)
+    library = _sample_lib()
+    library.functions[0].example_fail_ids = [legacy_id]
+    library.functions[0].scores["buckets"][0]["example_fail_ids"] = [legacy_id]
+
+    items = build_data(library, dataset=dataset)["items"]
+    result = get_item(dataset, legacy_id, max_chars=None)
+
+    if len(indices) == 1:
+        assert items[legacy_id]["item_id"] == legacy_id
+        assert items[legacy_id]["response_head"] == response
+        assert result["item"]["_item_id"] == legacy_id
+        assert result["item"]["response_text"] == response
+    else:
+        assert legacy_id not in items
+        assert result["ok"] is False
+
+
+def test_harbor_index_alone_in_default_projection_preserves_full_row(tmp_path):
+    path = tmp_path / "harbor.parquet"
+    pq.write_table(pa.table({"hb_problem_idx": [1], "custom_field": ["retained"]}), path)
+    dataset = Dataset([path])
+
+    (row,) = next(dataset.iter_batches())
+
+    assert row["_item_id"] == "||1|"
+    assert row["custom_field"] == "retained"
+    assert get_item(dataset, make_item_id({"custom_field": "retained"}, path))["ok"] is False
 
 
 def _current_review(fn, **scores):

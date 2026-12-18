@@ -139,6 +139,23 @@ def test_get_item_via_identity_index(tmp_path: Path):
     assert (path.parent / f"{path.stem}.autofa_id_index.json").is_file()
 
 
+def test_iter_batches_preserves_harbor_problem_indices(tmp_path: Path):
+    path = tmp_path / "harbor.parquet"
+    pq.write_table(pa.table({
+        "model_id": ["m", "m"],
+        "benchmark": ["b", "b"],
+        "hb_problem_idx": [1, 2],
+        "run_idx": [0, 0],
+        "is_correct": [False, True],
+        "response_text": ["failed", "passed"],
+    }), path)
+    dataset = Dataset(parquet_paths=[path])
+    expected_ids = ["m|b|1|0", "m|b|2|0"]
+
+    assert [row["_item_id"] for batch in dataset.iter_batches() for row in batch] == expected_ids
+    assert list(dataset.identity_index().by_id) == expected_ids
+
+
 def test_iter_batches_and_peek_chunk_apply_the_benchmark_filter(tmp_path: Path):
     path = tmp_path / "tiny.parquet"
     _write_tiny_parquet(path, n=25)
