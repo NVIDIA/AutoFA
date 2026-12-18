@@ -1,0 +1,23 @@
+version: 2
+workflow: classification
+
+source:
+  local_folder: uncompressed/shellbench-astra
+
+selection:
+  per_run: 60
+  sample: first
+  seed: 0
+  cache: outputs/shellbench-astra/evidence
+
+taxonomy:
+  runs:
+    - first_pass: agentic
+      second_pass: agentic
+      judges:
+        - name: gpt-6.1-sol-agentic-updated
+          harness: codex
+          workers: 4
+          output: outputs/shellbench-astra/classifications.jsonl
+      report:
+        output: outputs/shellbench-astra/report.html
