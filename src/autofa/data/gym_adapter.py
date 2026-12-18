@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from autofa.config import autofa_home
+from autofa.data.outcomes import string_outcome_label
 from autofa.data.sources import EvalSource, _gym_input_files
 
 CANONICAL_COLUMNS = (
@@ -348,7 +349,7 @@ def _outcome(obj: dict[str, Any]) -> tuple[bool | None, float | None]:
         if value is None:
             continue
         if isinstance(value, str):
-            value = {"true": True, "false": False, "1": True, "0": False}.get(value.lower())
+            value = string_outcome_label(value)
         if value is None or value not in (True, False):
             raise ValueError(f"{key} must be a boolean")
         labels.append(bool(value))

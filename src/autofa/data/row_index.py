@@ -14,6 +14,8 @@ from typing import Any
 
 import pyarrow.parquet as pq
 
+from autofa.data.outcomes import accuracy_is_correct, is_blank_outcome_label, stored_is_correct
+
 # Columns used to build item ids + lightweight sampling filters.
 _ID_CORE = ("model_id", "benchmark", "problem_id", "run_idx", "hb_problem_idx")
 _ID_ALIASES = (
@@ -69,7 +71,9 @@ class IdentityIndex:
 def files_fingerprint(paths: list[Path]) -> str:
     """Stable hash of ``(path, mtime, size)`` per file — rebuild indexes when exports change."""
     # Rebuild old indexes that could silently overwrite duplicate identities.
-    parts: list[str] = ["identity-v3-unique"]
+    # v4: string outcome labels are parsed ("false" is a failure), so a v3
+    # cache — which stored every string label as correct — must not load.
+    parts: list[str] = ["identity-v4-unique"]
     for p in paths:
         try:
             st = p.stat()
@@ -97,14 +101,14 @@ def _identity_columns(schema_names: set[str]) -> list[str]:
 
 
 def _row_is_correct(row: dict[str, Any]) -> bool | None:
-    if "is_correct" in row and row["is_correct"] is not None:
-        return bool(row["is_correct"])
+    stored = stored_is_correct(row)
+    if stored is not None:
+        return stored
     acc = row.get("accuracy")
     if acc is not None:
-        try:
-            return float(acc) >= 0.5
-        except (TypeError, ValueError):
-            return bool(acc)
+        if is_blank_outcome_label(acc):
+            return False
+        return accuracy_is_correct(acc)
     return None
 
 
@@ -179,6 +183,10 @@ def build_identity_index(
                         f"duplicate item ID {item_id!r}: {by_id[item_id]} and {loc}; "
                         "provide distinct problem_id/run_idx values"
                     )
+                try:
+                    is_correct = _row_is_correct(row)
+                except ValueError as exc:
+                    raise ValueError(f"{path}: item {item_id}: {exc}") from exc
                 by_id[item_id] = loc
                 rows.append(
                     IdentityRow(
@@ -189,7 +197,7 @@ def build_identity_index(
                         local_offset=local,
                         model_id=str(row.get("model_id") or ""),
                         benchmark=str(row.get("benchmark") or ""),
-                        is_correct=_row_is_correct(row),
+                        is_correct=is_correct,
                     )
                 )
                 global_idx += 1
