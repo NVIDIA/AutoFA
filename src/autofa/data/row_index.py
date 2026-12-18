@@ -68,8 +68,8 @@ class IdentityIndex:
 
 def files_fingerprint(paths: list[Path]) -> str:
     """Stable hash of ``(path, mtime, size)`` per file — rebuild indexes when exports change."""
-    # Rebuild old indexes that could silently overwrite duplicate identities.
-    parts: list[str] = ["identity-v3-unique"]
+    # Rebuild old indexes that could silently drop unreadable shards.
+    parts: list[str] = ["identity-v4-complete"]
     for p in paths:
         try:
             st = p.stat()
@@ -134,15 +134,12 @@ def build_identity_index(
     global_idx = 0
 
     for path in paths:
-        try:
-            pf = pq.ParquetFile(path)
-            md = pf.metadata
-        except Exception:  # noqa: BLE001
-            continue
+        pf = pq.ParquetFile(path)
+        md = pf.metadata
+        if md is None:
+            raise ValueError(f"parquet file has no metadata: {path}")
         schema_names = {f.name for f in pf.schema_arrow}
         cols = _identity_columns(schema_names)
-        if md is None:
-            continue
         path_str = str(path)
         for rg_idx in range(md.num_row_groups):
             n_in_group = int(md.row_group(rg_idx).num_rows)

@@ -139,6 +139,41 @@ def test_get_item_via_identity_index(tmp_path: Path):
     assert (path.parent / f"{path.stem}.autofa_id_index.json").is_file()
 
 
+def test_identity_index_rejects_unreadable_shard(tmp_path: Path, monkeypatch):
+    from autofa.data import row_index
+
+    def write(path: Path, prefix: str, correct: bool) -> None:
+        pq.write_table(pa.Table.from_pylist([
+            {"model_id": "m", "benchmark": "b", "problem_id": f"{prefix}{i}",
+             "run_idx": 0, "is_correct": correct, "response_text": "x" * 60}
+            for i in range(2)
+        ]), path)
+
+    passes = tmp_path / "passes.parquet"
+    fails = tmp_path / "fails.parquet"
+    write(passes, "p", True)
+    write(fails, "f", False)
+    original = pq.ParquetFile
+    failed_once = False
+
+    def flaky(path, *args, **kwargs):
+        nonlocal failed_once
+        if str(path).endswith("fails.parquet") and not failed_once:
+            failed_once = True
+            raise OSError("transient read failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(row_index.pq, "ParquetFile", flaky)
+    with pytest.raises(OSError, match="transient read failure"):
+        Dataset(parquet_paths=[passes, fails]).identity_index()
+    assert not (tmp_path / "passes.autofa_id_index.json").exists()
+
+    monkeypatch.setattr(row_index.pq, "ParquetFile", original)
+    index = Dataset(parquet_paths=[passes, fails]).identity_index()
+    assert len(index.rows) == 4
+    assert sum(row.is_correct is False for row in index.rows) == 2
+
+
 def test_iter_batches_and_peek_chunk_apply_the_benchmark_filter(tmp_path: Path):
     path = tmp_path / "tiny.parquet"
     _write_tiny_parquet(path, n=25)
