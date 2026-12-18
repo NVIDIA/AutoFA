@@ -1194,8 +1194,10 @@ def get_item(
             loc = index.by_id.get(target)
             if loc is not None:
                 items = dataset.read_locations([loc])
-                if items:
+                if items and str(items[0].get("_item_id")) == target:
                     return {"ok": True, "item": prepare(items[0])}
+                if items:
+                    dataset._identity_index = None
         except DuplicateItemIdError:
             raise
         except Exception:  # noqa: BLE001
