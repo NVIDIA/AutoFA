@@ -1671,7 +1671,7 @@ def _outcome_sources(
 def _dataset_batches(datasets: list[dict[str, Any]], *, batch_size: int):
     for reference in datasets:
         dataset = Dataset([Path(reference["parquet_path"])])
-        columns = dataset.resolve_columns([*dataset.resolve_columns(None), "reward"])
+        columns = dataset.resolve_columns([*dataset.resolve_columns(None), "reward", "lane"])
         for batch in dataset.iter_batches(batch_size=batch_size, columns=columns):
             yield reference["run_id"], batch
 
