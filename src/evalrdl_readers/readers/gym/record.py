@@ -281,10 +281,57 @@ def gym_outcomes(src: Sources):
                 input_key=f"{line}:test-output",
             )
         evaluation = {
-            name: (without_reference_fields(rec[name]) if name == "test_results" else rec[name])
-            for name in ("evaluation_completed", "test_results")
+            name: (
+                without_reference_fields(rec[name])
+                if name in ("test_results", "intent_coverage", "verifier_diagnostics")
+                else rec[name]
+            )
+            for name in (
+                "evaluation_completed",
+                "test_results",
+                "partial_credit",
+                "num_tests_passed",
+                "num_tests_total",
+                "num_tests_failed",
+                "num_tests_skipped",
+                "judge_score",
+                "failure_kind",
+                "failure_reason",
+                "infrastructure_error",
+                "verifier_diagnostics",
+                "n_simulator_messages",
+                "user_correction",
+                "intent_coverage",
+            )
             if name in rec and rec[name] is not None
         }
+        raw_term = rec.get("termination")
+        if isinstance(raw_term, dict):
+            compact_term = {
+                k: raw_term[k]
+                for k in ("reason", "exit_code", "detail", "failure_kind")
+                if raw_term.get(k) is not None
+            }
+            if compact_term:
+                evaluation["termination"] = without_reference_fields(compact_term)
+        raw_verdict = rec.get("verdict")
+        if isinstance(raw_verdict, dict) and raw_verdict:
+            evaluation["verdict"] = without_reference_fields(
+                {
+                    k: v
+                    for k, v in raw_verdict.items()
+                    if k not in ("judge_close", "judge_runtime")
+                }
+            )
+        raw_outcome = rec.get("judge_outcome")
+        if isinstance(raw_outcome, dict):
+            compact_outcome = {
+                k: raw_outcome[k]
+                for k in ("status", "error", "terminal_text")
+                if raw_outcome.get(k) is not None
+            }
+            if compact_outcome:
+                evaluation["judge_outcome"] = without_reference_fields(compact_outcome)
         if evaluation:
             yield Answer(
                 "rollout.artifacts",

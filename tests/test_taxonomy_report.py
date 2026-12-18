@@ -954,3 +954,60 @@ def test_publish_report_uploads_the_generated_report(tmp_path, monkeypatch) -> N
     ]}
     assert upload["library_json"]["functions"] == []
     assert upload["failure_cards_html"] == path
+
+
+def test_critical_event_dict_ref_formats_without_object_object(tmp_path: Path) -> None:
+    row = _result_record(
+        "task-1",
+        diagnosis={
+            "evidence_support": "complete",
+            "critical_event": {
+                "event_ref": {"event_idx": 164, "lane": ""},
+                "failure": "Skipped error branch.",
+                "why_earliest_unrecovered": "First concrete omission.",
+            },
+            "causal_chain": [
+                {
+                    "event_ref": {"event_idx": 164, "lane": "subagent"},
+                    "claim": "Omitted error test.",
+                    "evidence": "Event 164 text.",
+                }
+            ],
+        },
+    )
+    jsonl = _write_jsonl(tmp_path / "results.jsonl", [row])
+    _write_manifest(jsonl)
+    html_path = tmp_path / "report.html"
+    report.write_report([jsonl], html_path)
+    html = html_path.read_text(encoding="utf-8")
+    assert "formatEventRef" in html
+    assert "Event ${esc(e.event_ref)}" not in html
+    assert "Event ${esc(c.critical_event.event_ref)}" not in html
+    if shutil.which("node"):
+        check = subprocess.run(
+            [
+                "node",
+                "-e",
+                (
+                    "function formatEventRef(ref){if(ref==null)return null;"
+                    "if(typeof ref==='object'){const idx=ref.event_idx??ref.event_ref;"
+                    "if(idx==null)return null;"
+                    "const lane=ref.lane&&ref.lane!=='conversation'?` (${ref.lane})`:'';"
+                    "return `Event ${idx}${lane}`}return `Event ${ref}`}"
+                    "const assert=require('assert');"
+                    "assert.strictEqual(formatEventRef({event_idx:164,lane:''}),'Event 164');"
+                    "assert.strictEqual("
+                    "formatEventRef({event_idx:12,lane:'subagent'}),"
+                    "'Event 12 (subagent)');"
+                    "assert.strictEqual("
+                    "formatEventRef({event_idx:7,lane:'conversation'}),"
+                    "'Event 7');"
+                    "assert.strictEqual(formatEventRef(42),'Event 42');"
+                    "assert.strictEqual(formatEventRef(null),null);"
+                ),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert check.returncode == 0
