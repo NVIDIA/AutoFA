@@ -24,11 +24,11 @@ from autofa.metrics.association import matches_selected_bucket, selected_bucket
 from autofa.metrics.claim_contract import claim_hash
 
 _IDENTITY_COLUMNS = [
-    "model_id", "benchmark", "problem_id", "task_id", "instance_id", "question_id",
+    "model_id", "benchmark", "analysis_task", "problem_id", "task_id", "instance_id", "question_id",
     "item_id", "run_idx", "repeat", "hb_problem_idx", "is_correct", "accuracy",
     "resolved", "tb_is_resolved", "is_resolved", "correct",
 ]
-_TASK_COLUMNS = ("problem_id", "task_id", "instance_id", "question_id")
+_TASK_COLUMNS = ("analysis_task", "problem_id", "task_id", "instance_id", "question_id")
 
 
 def _explicit_task(row: Mapping[str, Any], columns: Iterable[str] = _TASK_COLUMNS) -> str | None:
