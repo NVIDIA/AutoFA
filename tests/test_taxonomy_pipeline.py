@@ -7,10 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from autofa.data.evidence_refs import compact_trace
 from autofa.taxonomy.classifier import TaxonomyClassifier
+from autofa.taxonomy.cli import _dataset_batches
 from autofa.taxonomy.models import ProviderResponse
 from autofa.taxonomy.pipeline import (
     _exclude_auxiliary_evaluator_prompts,
@@ -178,14 +183,17 @@ def test_classify_records_taxonomy_and_evidence_receipt() -> None:
     assert row["analysis"]["selected_leaf_id"] == "data"
 
 
-def test_prepare_keeps_only_the_rows_conversation_lane() -> None:
+def test_prepare_keeps_only_the_rows_conversation_lane(tmp_path: Path) -> None:
     events = [
         {"event_idx": 0, "lane": "conversation", "role": "user", "parts": [{"text": "task"}]},
         {"event_idx": 0, "lane": "grader", "role": "user", "parts": [{"text": "grade"}]},
     ]
     item = _item(events)
     item["lane"] = "conversation"
-    prepared = prepare_rollout(item, _Source(), run_id="run")
+    path = tmp_path / "dataset.parquet"
+    pq.write_table(pa.Table.from_pylist([item]), path)
+    [(run_id, [row])] = _dataset_batches([{"run_id": "run", "parquet_path": path}], batch_size=1)
+    prepared = prepare_rollout(row, _Source(), run_id=run_id)
 
     trace = prepared["incident"]["evidence"][0]["observation"]["ordered_trace"]
     assert [event["event_ref"]["lane"] for event in trace] == ["conversation"]
