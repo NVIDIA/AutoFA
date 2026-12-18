@@ -2358,7 +2358,13 @@ class AgenticClassificationProvider:
             **review.submission,
             "model": self.model,
             "artifact_catalog": review.artifact_catalog,
-            "usage": session.get("usage") or {},
+            # Callers add these counts across passes. The session receipt keeps the harness's
+            # full usage, which for Claude also has nested and text fields.
+            "usage": {
+                key: value
+                for key, value in (session.get("usage") or {}).items()
+                if isinstance(value, int)
+            },
             "receipts": {
                 "protocol": AGENTIC_CLASSIFICATION_VERSION,
                 "mode": mode,
