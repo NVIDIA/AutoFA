@@ -32,12 +32,41 @@ from autofa.session.prompts import (
     write_session_workspace,
 )
 from autofa.session.recovery import exclusive_run
-from autofa.ui.errors import set_action_stage
+from autofa.ui.errors import mentions_network_failure, set_action_stage
 from autofa.ui.settings import scoring_summary
 from autofa.ui.theme import GREEN, WARN
 from autofa.util.atomic import atomic_write_json
 
 console = Console()
+
+
+class DetectorReadinessError(RuntimeError):
+    """A required detector endpoint failed readiness; ``failure_kind`` says why."""
+
+    def __init__(self, message: str, *, failure_kind: str | None = None) -> None:
+        super().__init__(message)
+        self.failure_kind = failure_kind
+
+
+def _readiness_error(readiness: dict[str, Any]) -> DetectorReadinessError:
+    """Classify the recorded probe error so the CLI hint does not depend on message text."""
+    from autofa.session.detector_service import failure_kind
+
+    reason = readiness.get("reason", readiness)
+    kind = None
+    if isinstance(reason, dict) and reason.get("error"):
+        probe_error = RuntimeError(str(reason["error"]))
+        status = (reason.get("diagnostic") or {}).get("status_code")
+        if status is not None:
+            probe_error.status_code = status  # type: ignore[attr-defined]
+        kind = failure_kind(probe_error)
+        if kind == "unclassified" and mentions_network_failure(str(reason["error"])):
+            # Raw socket errors (e.g. macOS "nodename nor servname provided") lose their
+            # OSError type in the readiness record; scan the probe error alone, not the
+            # whole result, which embeds recovery state such as 'unresolved'.
+            kind = "transport"
+    return DetectorReadinessError(
+        f"Required detector endpoint readiness failed: {reason}", failure_kind=kind)
 
 
 def _dataset_health(dataset: Any) -> tuple[dict[str, Any], str]:
@@ -178,8 +207,7 @@ def run_session(  # noqa: C901
         if (getattr(run, "require_llm_detectors", False)
                 and rt.llm_readiness.get("available") is not True
                 and rt.llm_readiness.get("reason") != "campaign_boundary"):
-            raise RuntimeError("Required detector endpoint readiness failed: "
-                               + str(rt.llm_readiness.get("reason", rt.llm_readiness)))
+            raise _readiness_error(rt.llm_readiness)
     if (getattr(run, "require_llm_detectors", False) and not rt.library.functions
             and rt.llm_readiness.get("available") is not True):
         raise RuntimeError("Required detector readiness was not verified before the campaign "
@@ -722,8 +750,7 @@ def run_session(  # noqa: C901
                 rt, console=console, probe=check_llm_readiness)
             if (getattr(run, "require_llm_detectors", False)
                     and rt.llm_readiness.get("available") is not True):
-                raise RuntimeError("Required detector endpoint readiness failed: "
-                                   + str(rt.llm_readiness.get("reason", rt.llm_readiness)))
+                raise _readiness_error(rt.llm_readiness)
         readiness_guidance = (
             "" if (rt.llm_readiness or {}).get("reason") == "campaign_boundary"
             else llm_readiness_guidance(rt.llm_readiness)

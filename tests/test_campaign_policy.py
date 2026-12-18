@@ -1200,3 +1200,21 @@ def test_required_endpoint_failure_is_not_hidden_by_a_new_boundary(interactive_r
     monkeypatch.setattr(harness, "run_session", session)
     with pytest.raises(RuntimeError, match="Revoked API credential"):
         runner.run_session(rt.run, cfg=rt.config, publish_on_exit=False)
+
+
+def test_required_endpoint_failure_carries_its_classification(interactive_runner, monkeypatch):
+    harness, _, rt = interactive_runner
+    rt.run.require_llm_detectors = True
+
+    def readiness(*args, **kwargs):
+        return {"available": None, "status": "unverified", "error": "Connection error.",
+                "diagnostic": {}}
+
+    async def session(**kwargs):
+        pytest.fail("A required endpoint failure must stop before a discovery turn")
+
+    monkeypatch.setattr(runner, "check_llm_readiness", readiness)
+    monkeypatch.setattr(harness, "run_session", session)
+    with pytest.raises(runner.DetectorReadinessError) as raised:
+        runner.run_session(rt.run, cfg=rt.config, publish_on_exit=False)
+    assert raised.value.failure_kind == "transport"

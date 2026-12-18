@@ -111,6 +111,20 @@ def _error_text(error: BaseException) -> str:
     return str(error) or type(error).__name__
 
 
+def mentions_network_failure(text: str) -> bool:
+    """Words that usually mean the API host could not be reached."""
+    return any(word in text.lower() for word in ("network", "resolve", "nodename", "timed out"))
+
+
+def _network_failure(error: BaseException, message: str) -> bool:
+    """Use an error's own failure classification when it has one; scan text otherwise."""
+    for candidate in (error, error.__cause__):
+        kind = getattr(candidate, "failure_kind", None)
+        if kind:
+            return kind == "transport"
+    return mentions_network_failure(message)
+
+
 def show_action_error(
     error: BaseException,
     *,
@@ -142,7 +156,7 @@ def show_action_error(
         _notice = ("class:bad", f"{message}\nError details: {log_path}")
 
     next_step = "Correct the issue above and retry the action. Full details are in the error log."
-    if any(word in message.lower() for word in ("network", "resolve", "nodename", "timed out")):
+    if _network_failure(error, message):
         next_step = (
             "Check VPN/network access to the API, then retry. Cached downloads are reusable."
         )

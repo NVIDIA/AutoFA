@@ -1,1 +1,115 @@
-* @teelinsan @ka00ri
+# Owners are requested only on pull requests that touch their area. Paths not
+# listed here (CLI, config, harness, LLM routing, UI, shared utilities) have no
+# owner: request a reviewer from the maintainer table in CONTRIBUTING.md.
+# GitHub uses the LAST matching rule, so general rules come before specific ones.
+
+# Docs, tutorials and examples
+/docs/                                  @fgalko-oss
+/README.md                              @fgalko-oss
+/examples/                              @fgalko-oss
+
+# Autodiscovery
+/src/autofa/session/                    @teelinsan
+/src/autofa/skills/                     @teelinsan
+/src/autofa/mcp/                        @teelinsan
+/src/autofa/metrics/                    @teelinsan
+/agent-skills/                          @teelinsan
+/skills/                                @teelinsan
+/tests/test_discovery_*                 @teelinsan
+/tests/test_polishing_*                 @teelinsan
+/tests/test_round_*                     @teelinsan
+/tests/test_detector_*                  @teelinsan
+/tests/test_repair_*                    @teelinsan
+/tests/test_judge_*                     @teelinsan
+/tests/test_review_*                    @teelinsan
+/tests/test_family_*                    @teelinsan
+/tests/test_driver_*                    @teelinsan
+/docs/detectors.md                      @teelinsan @fgalko-oss
+/docs/driver-supervision.md             @teelinsan @fgalko-oss
+/docs/autonomy-evaluation.md            @teelinsan @fgalko-oss
+
+# Rubric detectors (autofa detect, premature termination)
+/src/autofa/detectors/                  @lafrancef @ka00ri
+/tests/test_detectors.py                @lafrancef @ka00ri
+/tests/test_detector_criteria.py        @lafrancef @ka00ri
+/tests/test_detector_evidence_scope.py  @lafrancef @ka00ri
+/tests/test_detector_rubric.py          @lafrancef @ka00ri
+/docs/modular-detectors.md              @lafrancef @ka00ri @fgalko-oss
+
+# AutoFA data: artifacts, trajectories, parquet, outcomes, cloud library
+/src/autofa/data/                       @teelinsan @ka00ri @martinagvilas
+/tests/test_data.py                     @teelinsan @ka00ri @martinagvilas
+/tests/test_artifact_*                  @teelinsan @ka00ri @martinagvilas
+/docs/artifact-dependencies.md          @teelinsan @ka00ri @martinagvilas @fgalko-oss
+
+# Tutorial data
+/eval_data/                             @fgalko-oss @teelinsan @ka00ri @martinagvilas
+
+# EvalRDL data: remote EvalRDL API, normalized run tables, local EvalRDL imports
+/src/autofa/data/remote_api.py          @agronskiy @fgalko-oss
+/src/autofa/data/bulk_trace.py          @agronskiy @fgalko-oss
+/src/autofa/data/source_*.py            @agronskiy @fgalko-oss
+/src/autofa/data/local_*.py             @agronskiy @fgalko-oss
+/src/autofa/data/cohort.py              @agronskiy @fgalko-oss
+/src/autofa/data/dataset_identity.py    @agronskiy @fgalko-oss
+/src/autofa/data/reference_data.py      @agronskiy @fgalko-oss
+/src/autofa/data/evidence_refs.py       @agronskiy @fgalko-oss
+/src/autofa/data/trace_upload.py        @agronskiy @fgalko-oss
+/tests/test_source_*                    @agronskiy @fgalko-oss
+/tests/test_remote_api.py               @agronskiy @fgalko-oss
+/tests/test_bulk_trace.py               @agronskiy @fgalko-oss
+/tests/test_cohort.py                   @agronskiy @fgalko-oss
+/tests/test_dataset_identity.py         @agronskiy @fgalko-oss
+/tests/test_trace_upload_client.py      @agronskiy @fgalko-oss
+/tests/test_local_trace_viewer.py       @agronskiy @fgalko-oss
+/docs/local-traces.md                   @agronskiy @fgalko-oss
+/docs/datasets.md                       @agronskiy @teelinsan @ka00ri @martinagvilas @fgalko-oss
+
+# EvalRDL (bundled evaluation record libraries)
+/src/evalrdl_export/                    @agronskiy
+/src/evalrdl_readers/                   @agronskiy
+/src/evalrdl_schema/                    @agronskiy
+/src/evalrdl_trace/                     @agronskiy
+/tests/vendor/                          @agronskiy
+/tests/test_local_evalrdl_import.py     @agronskiy
+
+# Taxonomy (top-down workflow)
+/src/autofa/taxonomy/                   @ka00ri
+/src/autofa/ui/taxonomy_settings.py     @ka00ri
+/tests/test_taxonomy_*                  @ka00ri
+/docs/taxonomy-classification.md        @ka00ri @fgalko-oss
+
+# Efficiency
+/src/autofa/data/efficiency_support.py  @martinagvilas
+/src/autofa/data/evalrdl_efficiency.py  @martinagvilas
+/src/autofa/reports/efficiency_card.py  @martinagvilas
+/tests/test_efficiency_card.py          @martinagvilas
+/tests/test_evalrdl_efficiency.py       @martinagvilas
+/docs/efficiency.md                     @martinagvilas @fgalko-oss
+
+# Cheating detectors
+/src/autofa/preflight/                  @aligatti @kslowik
+/tests/test_preflight.py                @aligatti @kslowik
+/docs/cheating-check.md                 @aligatti @kslowik @fgalko-oss
+
+# Governance, licensing, release, CI and compliance
+/.github/                               @teelinsan
+/LICENSE                                @teelinsan
+/NOTICE                                 @teelinsan
+/THIRD_PARTY_NOTICES.md                 @teelinsan
+/third_party/                           @teelinsan
+/SECURITY.md                            @teelinsan
+/CODE_OF_CONDUCT.md                     @teelinsan
+/CONTRIBUTING.md                        @teelinsan
+/pyproject.toml                         @teelinsan
+/MANIFEST.in                            @teelinsan
+/.coderabbit.yaml                       @teelinsan
+/.pre-commit-config.yaml                @teelinsan
+/.secrets.baseline                      @teelinsan
+/tools/check_dco.py                     @teelinsan
+/tools/check_license_headers.py         @teelinsan
+/tools/check_secrets.py                 @teelinsan
+/tools/secret_detectors.py              @teelinsan
+
+# EvalRDL sync provenance
+/third_party/evalrdl/                   @agronskiy

@@ -14,6 +14,7 @@ from autofa.config import Config
 from autofa.data.preparation import PreparedData
 from autofa.data.remote_api import DataApiError
 from autofa.run_config import AutoFAExecution
+from autofa.session.runner import DetectorReadinessError
 from autofa.session.supervision import SupervisorInterrupted
 from autofa.ui import errors
 from autofa.ui.menus import MenuItem
@@ -97,6 +98,39 @@ def test_noninteractive_errors_append_to_log_without_waiting(tmp_path, monkeypat
     log = (tmp_path / "cli-errors.log").read_text()
     assert "ValueError: First failure" in log
     assert "RuntimeError: Second failure" in log
+
+
+_NETWORK_HINT = "Check VPN/network access to the API"
+_READINESS = ("Required detector endpoint readiness failed: "
+              "{'error': '...', 'outcome': 'unresolved'}")
+
+
+@pytest.mark.parametrize(("error", "network_hint"), [
+    pytest.param(DetectorReadinessError(_READINESS, failure_kind="transport"), True,
+                 id="transport"),
+    pytest.param(DetectorReadinessError(_READINESS, failure_kind="request_rejected"), False,
+                 id="request-rejected"),
+    pytest.param(DetectorReadinessError(_READINESS, failure_kind="unclassified"), False,
+                 id="unclassified"),
+    pytest.param(RuntimeError("Failed to resolve host api.example.com"), True,
+                 id="unclassified-error-keeps-text-scan"),
+])
+def test_network_hint_follows_the_failure_classification(
+    tmp_path, monkeypatch, error, network_hint,
+):
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path))
+    console = Console(file=StringIO(), width=400)
+    errors.show_action_error(error, console=console, wait=False)
+    assert (_NETWORK_HINT in console.file.getvalue()) is network_hint
+
+
+def test_network_hint_reads_the_classification_through_system_exit(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path))
+    console = Console(file=StringIO(), width=400)
+    exit_error = SystemExit(1)
+    exit_error.__cause__ = DetectorReadinessError(_READINESS, failure_kind="request_rejected")
+    errors.show_action_error(exit_error, console=console, wait=False)
+    assert _NETWORK_HINT not in console.file.getvalue()
 
 
 def test_unwritable_log_still_shows_exception_chain(monkeypatch):

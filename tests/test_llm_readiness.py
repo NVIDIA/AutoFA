@@ -171,6 +171,35 @@ def test_configured_probe_failure_does_not_claim_missing_credentials(startup, er
     assert readiness["available"] is (False if status == "unavailable" else None)
 
 
+@pytest.mark.parametrize("probe,failure_kind", [
+    pytest.param(HubProbeResult(ok=False, model="test", error="Connection error."), "transport",
+                 id="connection-error"),
+    pytest.param(HubProbeResult(ok=False, model="test", error="timed out after 20s"),
+                 "transport", id="timeout"),
+    pytest.param(HubProbeResult(ok=False, model="test", error="HTTP 400: Error code: 400 - "
+                                "`temperature` is deprecated for this model."),
+                 "request_rejected", id="http-400"),
+    pytest.param(TimeoutError("timed out"), "transport", id="raised-timeout"),
+    pytest.param(HubProbeResult(ok=False, model="test",
+                                error="[Errno 8] nodename nor servname provided, or not known"),
+                 "transport", id="raw-dns-error"),
+    pytest.param(None, "unclassified", id="no-endpoint"),
+])
+def test_required_readiness_error_classifies_the_probe_failure(startup, probe, failure_kind):
+    rt, console = startup
+    if probe is None:
+        rt.ensure_hub_llm = lambda: None
+    elif isinstance(probe, Exception):
+        configured(rt, error=probe)
+    else:
+        configured(rt, result=probe)
+    readiness = check_llm_readiness(rt, console=console)
+    error = runner._readiness_error(readiness)
+    assert error.failure_kind == failure_kind
+    assert str(error) == f"Required detector endpoint readiness failed: {readiness}"
+    assert "failure_kind" not in readiness
+
+
 @pytest.mark.parametrize("kind", ["auth", "timeout"])
 def test_raised_probe_error_is_humanized_without_disabling_client(startup, kind):
     rt, console = startup
