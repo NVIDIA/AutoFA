@@ -107,7 +107,13 @@ class StratifiedSample:
         """
         realized: dict[str, int] = {}
         kept: list[str] = []
+        seen: set[str] = set()
         for iid in scored_ids:
+            # A repeated id was scored once; counting it again would shrink
+            # its stratum's weight and inflate sample_n past item_ids.
+            if iid in seen:
+                continue
+            seen.add(iid)
             key = self.stratum_of.get(iid)
             if key is None:
                 continue
@@ -135,7 +141,8 @@ class StratifiedSample:
 class StratifiedReservoir:
     """Single-pass stratified reservoir over a stream of items.
 
-    Holds only item ids, so the memory cost is independent of trace size. Exact
+    Holds only item ids, so the memory cost is independent of trace size; the
+    seen-id index grows with the frame, as the full-row duplicate check does. Exact
     per-stratum population counts are tracked alongside, which is what makes the
     post-hoc weights correct without a second counting pass.
     """
@@ -144,11 +151,27 @@ class StratifiedReservoir:
         self.per_stratum_cap = max(1, int(per_stratum_cap))
         self._rng = random.Random(int(seed) & 0xFFFFFFFF)
         self._strata: dict[str, _Stratum] = {}
+        self._seen_ids: dict[str, str] = {}
         self.frame_n = 0
 
     def observe(self, item_id: str, *, key: str) -> None:
+        # A repeated id is scored once, so it must count once everywhere:
+        # in the frame, in its stratum's population (hence its weight), and
+        # in the reservoir. Counting repeats would overweight strata whose
+        # ids repeat. The same id under a different stratum is an identity
+        # collision, not a repeat: fail closed like the data layers do,
+        # instead of silently dropping one stratum.
         if not item_id:
             return
+        seen_key = self._seen_ids.get(item_id)
+        if seen_key is not None:
+            if seen_key != key:
+                raise ValueError(
+                    f"item id {item_id!r} observed in two strata: "
+                    f"{seen_key!r} and {key!r}"
+                )
+            return
+        self._seen_ids[item_id] = key
         self.frame_n += 1
         st = self._strata.get(key)
         if st is None:
@@ -161,10 +184,6 @@ class StratifiedReservoir:
             j = self._rng.randrange(st.population)
             if j < self.per_stratum_cap:
                 st.reservoir[j] = item_id
-        # A repeated item_id would be scored once but counted twice in the
-        # allocation denominator, inflating that stratum's weight.
-        if len(st.reservoir) != len(set(st.reservoir)):
-            st.reservoir = list(dict.fromkeys(st.reservoir))
 
     def allocate(self, *, target_n: int, min_per_stratum: int = 5) -> StratifiedSample:
         """Balance failed/passing outcomes, then preserve benchmark strata within each.
