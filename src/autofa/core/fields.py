@@ -146,6 +146,19 @@ class FieldPolicy:
         return field in self.allowed
 
 
+def _field_names(name: str, value: Iterable[str]) -> frozenset[str]:
+    # A bare string is iterable, so without this check a mistyped
+    # allowed_fields = "response_text" silently becomes one-character names.
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        raise ValueError(f"{name} must be a list of field names")
+    names = set()
+    for field_name in value:
+        if not isinstance(field_name, str) or not field_name.strip():
+            raise ValueError(f"{name} must be a list of nonblank field names")
+        names.add(field_name.strip())
+    return frozenset(names)
+
+
 def policy_from_settings(
     *,
     detector_fields: str | None = None,
@@ -154,24 +167,38 @@ def policy_from_settings(
     extra_allowed_fields: Iterable[str] | None = None,
     banned_fields: Iterable[str] | None = None,
 ) -> FieldPolicy:
-    """Build a FieldPolicy from config knobs."""
+    """Build a FieldPolicy from config knobs, rejecting mistyped settings.
+
+    This policy is the anti-cheat boundary, so it must never fail open:
+    a quoted ``allow_metadata = "false"`` in TOML is a string, and treating
+    it as truthy would silently allow grader metadata. Likewise an unknown
+    mode or a bare-string field list must be an error, not a guess.
+    """
     if allow_metadata is None:
         allow_metadata = default_value("allow_metadata")
+    if type(allow_metadata) is not bool:
+        raise ValueError("allow_metadata must be a boolean (true or false, unquoted)")
     if allowed_fields is None:
         allowed_fields = default_value("allowed_fields")
     if extra_allowed_fields is None:
         extra_allowed_fields = default_value("extra_allowed_fields")
     if banned_fields is None:
         banned_fields = default_value("banned_fields")
-    mode = (detector_fields or default_value("detector_fields")).strip().lower()
+    if detector_fields is None:
+        detector_fields = default_value("detector_fields")
+    if not isinstance(detector_fields, str):
+        raise ValueError("detector_fields must be content, metadata, or custom")
+    mode = detector_fields.strip().lower()
+    if mode not in {"content", "metadata", "custom"}:
+        raise ValueError(
+            f"detector_fields must be content, metadata, or custom, not {detector_fields!r}"
+        )
     if allow_metadata and mode == "content":
         mode = "metadata"
 
-    extra_banned = frozenset(banned_fields or ())
-    banned = LABEL_BANNED | extra_banned
-
-    custom = frozenset(f for f in (allowed_fields or ()) if f)
-    extra = frozenset(f for f in (extra_allowed_fields or ()) if f)
+    banned = LABEL_BANNED | _field_names("banned_fields", banned_fields)
+    custom = _field_names("allowed_fields", allowed_fields)
+    extra = _field_names("extra_allowed_fields", extra_allowed_fields)
 
     if mode == "metadata":
         # Ban labels only; metadata/grader fields allowed (user opted in).
@@ -208,10 +235,10 @@ def get_field_policy(cfg: Any | None = None) -> FieldPolicy:
         cfg = load_config()
     return policy_from_settings(
         detector_fields=setting_value(cfg, "detector_fields"),
-        allow_metadata=bool(setting_value(cfg, "allow_metadata")),
-        allowed_fields=setting_value(cfg, "allowed_fields") or [],
-        extra_allowed_fields=setting_value(cfg, "extra_allowed_fields") or [],
-        banned_fields=setting_value(cfg, "banned_fields") or [],
+        allow_metadata=setting_value(cfg, "allow_metadata"),
+        allowed_fields=setting_value(cfg, "allowed_fields"),
+        extra_allowed_fields=setting_value(cfg, "extra_allowed_fields"),
+        banned_fields=setting_value(cfg, "banned_fields"),
     )
 
 

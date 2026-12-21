@@ -338,6 +338,19 @@ def test_invalid_legacy_config_is_not_copied_or_silently_replaced(project):
     assert legacy.read_text() == 'analysis_focus = "unterminated'
 
 
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+])
+def test_mistyped_detector_field_settings_are_rejected(project, line):
+    root, _ = project
+    (root / "autofa.toml").write_text(line + "\n")
+    with pytest.raises(ValueError, match="detector_fields|allow_metadata|_fields"):
+        config.load_config()
+
+
 def test_agent_prompt_identifies_actual_config_source(project):
     from autofa.session.prompts import build_system_prompt
 

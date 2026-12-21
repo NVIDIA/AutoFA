@@ -435,6 +435,26 @@ def verification_illusion_marathon(item, llm_client=None):
     assert run_detector(good, item, policy=pol) is False
 
 
+@pytest.mark.parametrize(("kwargs", "match"), [
+    ({"allow_metadata": "false"}, "allow_metadata must be a boolean"),
+    ({"allow_metadata": 0}, "allow_metadata must be a boolean"),
+    ({"detector_fields": "metdata"}, "detector_fields must be content"),
+    ({"detector_fields": ""}, "detector_fields must be content"),
+    ({"detector_fields": "custom", "allowed_fields": "response_text"},
+     "allowed_fields must be a list"),
+    ({"extra_allowed_fields": "scratchpad"}, "extra_allowed_fields must be a list"),
+    ({"banned_fields": "judge_text"}, "banned_fields must be a list"),
+    ({"banned_fields": {"judge_text": True}}, "banned_fields must be a list"),
+    ({"banned_fields": ["judge_text", 1]}, "banned_fields must be a list of nonblank"),
+    ({"allowed_fields": [""]}, "allowed_fields must be a list of nonblank"),
+])
+def test_field_policy_rejects_mistyped_settings(kwargs, match):
+    # A quoted TOML boolean must not turn the anti-cheat policy fail-open, and
+    # a bare string must not be read as a list of one-character field names.
+    with pytest.raises(ValueError, match=match):
+        policy_from_settings(**kwargs)
+
+
 @pytest.mark.parametrize("compiled", [False, True], ids=["module", "compiled"])
 @pytest.mark.parametrize("name", [
     "findall", "finditer", "fullmatch", "match", "search", "split", "sub", "subn",

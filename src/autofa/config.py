@@ -185,6 +185,23 @@ def validate_taxonomy_agentic_max_turns(value: int) -> int:
     return value
 
 
+def validate_detector_field_settings(cfg: Any) -> None:
+    """Reject mistyped anti-cheat field settings instead of failing open."""
+    from autofa.core.fields import policy_from_settings
+
+    for name in ("detector_fields", "allow_metadata", "allowed_fields",
+                 "extra_allowed_fields", "banned_fields"):
+        if getattr(cfg, name) is None:
+            raise ValueError(f"{name} must not be null")
+    policy_from_settings(
+        detector_fields=cfg.detector_fields,
+        allow_metadata=cfg.allow_metadata,
+        allowed_fields=cfg.allowed_fields,
+        extra_allowed_fields=cfg.extra_allowed_fields,
+        banned_fields=cfg.banned_fields,
+    )
+
+
 @dataclass
 class Config:
     harness: str = default_field("harness")
@@ -342,6 +359,7 @@ class Config:
         validate_discovery_stall_rounds(self.discovery_stall_rounds)
         validate_behavior_strictness(self.behavior_strictness)
         validate_objective_rank(self.objective_rank)
+        validate_detector_field_settings(self)
         from autofa.session.classifier_profiles import validate_profile_config
 
         validate_profile_config(self)
@@ -708,6 +726,7 @@ def load_config(*, read_only: bool = False) -> Config:
 
     validate_harness_settings(cfg)
     validate_objective_rank(cfg.objective_rank)
+    validate_detector_field_settings(cfg)
     # Keep zero-weight axes and positional weight alignment in the saved config.
     resolve_objective_axes(cfg)
     # File references belong to this config, not whichever directory launches AutoFA.
