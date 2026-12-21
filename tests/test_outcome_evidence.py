@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
+from autofa.data.gym_adapter import _outcome
 from autofa.data.outcomes import (
     discovery_is_correct,
     efficiency_outcome,
@@ -18,6 +21,7 @@ from autofa.data.outcomes import (
     population_outcome,
 )
 from autofa.data.remote_api import DataApiClient
+from autofa.data.row_index import _row_is_correct
 from autofa.data.source_errors import SourceDataError
 from autofa.taxonomy.outcome_evidence import (
     MAX_OUTCOME_EVIDENCE_CHARACTERS,
@@ -50,6 +54,92 @@ def test_workflow_outcome_rules_remain_explicit() -> None:
     # Without an accuracy field, discovery correctness falls back to the canonical reward.
     assert not is_discovery_success({**HEALTHY, "reward": 0.49})
     assert is_discovery_success({**HEALTHY, "reward": 0.5})
+
+
+def test_string_outcome_labels_follow_the_gym_rule() -> None:
+    # Text labels parse like gym_adapter._outcome: true/false/1/0 matched
+    # case-insensitively, anything else rejected. bool("false") is True, so
+    # the plain conversion read every failed outcome as a success.
+    for text, expected in (
+        ("true", True), ("false", False), ("1", True), ("0", False),
+        ("True", True), ("FALSE", False),
+    ):
+        assert discovery_is_correct({"is_correct": text}) is expected
+        assert _row_is_correct({"is_correct": text}) is expected
+    for bad in ("yes", "resolved", "0.7", " true"):
+        with pytest.raises(ValueError):
+            discovery_is_correct({"is_correct": bad})
+        with pytest.raises(ValueError):
+            _row_is_correct({"is_correct": bad})
+
+
+def test_blank_is_correct_falls_back_to_aliases_then_accuracy() -> None:
+    # A blank label counts as missing, as on main, so resolved and the
+    # other aliases still apply; only a non-blank unknown label raises.
+    for blank in ("", "   ", b""):
+        assert discovery_is_correct({"is_correct": blank, "resolved": True}) is True
+        assert _row_is_correct({"is_correct": blank, "resolved": True}) is True
+        assert discovery_is_correct({"is_correct": blank, "correct": "false"}) is False
+        # No alias value: blank reads as False, as on main, and does not
+        # fall through to accuracy.
+        assert _row_is_correct({"is_correct": blank, "accuracy": "0.7"}) is False
+        assert discovery_is_correct({"is_correct": blank, "accuracy": 0.7}) is False
+        assert _row_is_correct({"is_correct": blank}) is False
+    assert _row_is_correct({"is_correct": "", "resolved": "", "accuracy": 1}) is False
+    assert discovery_is_correct({"is_correct": "", "accuracy": "", "reward": 1}) is False
+    assert _row_is_correct({"accuracy": ""}) is False
+    assert discovery_is_correct({"accuracy": "", "reward": 1}) is False
+
+
+def test_string_accuracy_fallback_reads_labels_not_truthiness() -> None:
+    assert discovery_is_correct({"accuracy": "false"}) is False
+    assert _row_is_correct({"accuracy": "false"}) is False
+    assert discovery_is_correct({"accuracy": "true"}) is True
+    assert _row_is_correct({"accuracy": "true"}) is True
+    # Numeric strings still take the numeric threshold path.
+    assert discovery_is_correct({"accuracy": "0.7"}) is True
+    assert discovery_is_correct({"accuracy": "0.2"}) is False
+    assert _row_is_correct({"accuracy": "0.7"}) is True
+    assert _row_is_correct({"accuracy": "0.2"}) is False
+    with pytest.raises(ValueError):
+        discovery_is_correct({"accuracy": "unscored"})
+    with pytest.raises(ValueError):
+        _row_is_correct({"accuracy": "unscored"})
+
+
+def test_bytes_outcome_labels_decode_as_text() -> None:
+    # A Parquet binary column comes back as bytes, and bool(b"false") is
+    # True, so binary labels decode as UTF-8 and parse like their text form.
+    for raw, expected in (
+        (b"true", True), (b"false", False), (b"1", True), (b"0", False),
+        (b"FALSE", False),
+    ):
+        assert discovery_is_correct({"is_correct": raw}) is expected
+        assert _row_is_correct({"is_correct": raw}) is expected
+    for bad in (b"yes", b"\xff\xfe"):
+        with pytest.raises(ValueError):
+            discovery_is_correct({"is_correct": bad})
+        with pytest.raises(ValueError):
+            _row_is_correct({"is_correct": bad})
+
+
+def test_boolean_and_numeric_labels_are_unchanged() -> None:
+    assert discovery_is_correct({"is_correct": True}) is True
+    assert discovery_is_correct({"is_correct": False}) is False
+    assert discovery_is_correct({"is_correct": 1}) is True
+    assert discovery_is_correct({"is_correct": 0}) is False
+    assert _row_is_correct({"is_correct": 0.0}) is False
+    # Missing labels: discovery falls back to the reward, the index says None.
+    assert _row_is_correct({}) is None
+    assert _row_is_correct({"is_correct": None}) is None
+    assert discovery_is_correct({"reward": 0.5}) is True
+
+
+def test_gym_outcome_uses_the_shared_string_mapping() -> None:
+    assert _outcome({"is_correct": "FALSE"}) == (False, 0.0)
+    assert _outcome({"resolved": "1"}) == (True, 1.0)
+    with pytest.raises(ValueError):
+        _outcome({"is_correct": "yes"})
 
 
 def test_invalid_rewards_are_unscored() -> None:

@@ -32,30 +32,90 @@ def dominates(a: Sequence[float], b: Sequence[float]) -> bool:
     )
 
 
+# Objective axes whose values are rates. An unavailable (None), missing, or
+# malformed rate is not a measured zero: the detector stays a research
+# candidate instead of entering the frontier or ranking with a fabricated
+# value, matching how task_recall is already treated.
+_RATE_AXES = frozenset({
+    "ppv_at_pi0", "task_recall", "recall", "sensitivity", "behavior_purity",
+    "behavior_specificity", "precision", "raw_ppv", "fpr", "pct_caught",
+})
+
+
+def _rate_value(value: Any) -> float | None:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or not 0 <= value <= 1):
+        return None
+    return float(value)
+
+
+def _count_value(value: Any) -> float | None:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0):
+        return None
+    return float(value)
+
+
+def _pct_caught_value(scores: dict[str, Any]) -> float | None:
+    """Fire rate from stored feedback or counts; no source means unavailable."""
+    feedback = scores.get("feedback")
+    if isinstance(feedback, dict) and feedback.get("pct_caught") is not None:
+        return _rate_value(feedback["pct_caught"])
+    a, b = _count_value(scores.get("a")), _count_value(scores.get("b"))
+    n_items = _count_value(scores.get("n_items"))
+    if a is not None and b is not None:
+        if n_items:
+            return _rate_value((a + b) / n_items)
+        c, d = _count_value(scores.get("c")), _count_value(scores.get("d"))
+        if c is not None and d is not None and a + b + c + d > 0:
+            return _rate_value((a + b) / (a + b + c + d))
+    n_flagged = _count_value(scores.get("n_flagged"))
+    if n_flagged is not None and n_items:
+        return _rate_value(n_flagged / n_items)
+    return None
+
+
+def _point_from_scores(
+    scores: dict[str, Any], ax: list[str], *, check_behavior: bool = True,
+) -> tuple[float, ...] | None:
+    if check_behavior:
+        from autofa.metrics.verdicts import behavior_ranking_eligibility
+
+        if not behavior_ranking_eligibility(scores, ax)["eligible"]:
+            return None
+    out: list[float] = []
+    for name in ax:
+        if name in _RATE_AXES:
+            if name in scores and scores[name] is not None:
+                value = _rate_value(scores[name])
+            elif name == "recall":
+                value = _rate_value(scores.get("sensitivity"))
+            elif name in {"precision", "raw_ppv"}:
+                value = _rate_value(next(
+                    (scores[key] for key in (name, "raw_ppv", "precision")
+                     if scores.get(key) is not None),
+                    None,
+                ))
+            elif name == "pct_caught":
+                value = _pct_caught_value(scores)
+            else:
+                value = None
+            if value is None:
+                return None
+            out.append(value)
+        elif name in scores and scores[name] is not None:
+            out.append(float(scores[name]))
+        else:
+            out.append(0.0)
+    return tuple(out)
+
+
 def point_from_scores(
     scores: dict[str, Any],
     axes: Sequence[str] | None = None,
 ) -> tuple[float, ...] | None:
     ax = list(axes) if axes is not None else _axes_from_config()
-    from autofa.metrics.verdicts import behavior_ranking_eligibility
-
-    if not behavior_ranking_eligibility(scores, ax)["eligible"]:
-        return None
-    out: list[float] = []
-    for name in ax:
-        if name in scores and scores[name] is not None:
-            out.append(float(scores[name]))
-        elif name == "recall":
-            out.append(float(scores.get("sensitivity") or 0.0))
-        elif name in {"precision", "raw_ppv"}:
-            out.append(float(scores.get("raw_ppv") or scores.get("precision") or 0.0))
-        elif name == "pct_caught":
-            from autofa.metrics.association import pct_caught_from_scores
-
-            out.append(float(pct_caught_from_scores(scores)))
-        else:
-            out.append(0.0)
-    return tuple(out)
+    return _point_from_scores(scores, ax)
 
 
 def _function_scores(
@@ -257,6 +317,12 @@ def _ranking_eligibility(scores: dict[str, Any], axes: Sequence[str]) -> dict[st
                 "behavior_status": ranking["status"],
                 "reason": "Dataset evaluation is incomplete or unavailable; retain as a "
                           "research candidate until it completes."}
+    if ranking["eligible"] and _point_from_scores(
+            scores, list(axes), check_behavior=False) is None:
+        return {**ranking, "eligible": False, "status": "objective_unavailable",
+                "behavior_status": ranking["status"],
+                "reason": "An objective rate is unavailable or invalid; retain as a "
+                          "research candidate until it is measured."}
     return ranking
 
 

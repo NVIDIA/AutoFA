@@ -9,6 +9,7 @@ import asyncio
 import base64
 import hashlib
 import threading
+from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
@@ -1214,6 +1215,30 @@ def test_agentic_provider_classifies_without_a_prior_proposal() -> None:
     assert result["selected_code"] == "D.1"
     assert result["receipts"]["mode"] == "classification"
     assert result["usage"] == {"input_tokens": 11}
+
+
+def test_agentic_provider_sums_counts_and_keeps_full_session_usage() -> None:
+    claude_usage = {
+        "input_tokens": 3,
+        "cache_read_input_tokens": 20,
+        "output_tokens": 5,
+        "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0},
+        "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 7},
+        "service_tier": "standard",
+        "iterations": [],
+    }
+
+    def runner(**kwargs):
+        _complete(kwargs["review"], "The cited event supports the classification.")
+        return {"session_id": "session", "usage": claude_usage}
+
+    result = _provider(runner).classify(taxonomy=_taxonomy(), incident=INCIDENT, windows=[])
+
+    # The classifier adds the second pass to the first; nested values made that raise TypeError.
+    total = Counter(result["usage"])
+    total.update(result["usage"])
+    assert total == {"input_tokens": 6, "cache_read_input_tokens": 40, "output_tokens": 10}
+    assert result["receipts"]["session"]["usage"] == claude_usage
 
 
 def _trace_review_for_schema_parity() -> TaxonomyEvidenceReview:

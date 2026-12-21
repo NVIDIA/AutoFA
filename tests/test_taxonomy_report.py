@@ -694,6 +694,60 @@ def test_report_separates_judge_failures_from_pre_judge_issues(tmp_path: Path) -
     assert issues["legacy-error"] == "judge attempt not recorded"
 
 
+def test_report_preserves_fault_side_and_coverage_for_a_mixed_judge_panel(tmp_path: Path) -> None:
+    taxonomy_hash = report._taxonomy_sha256(TAXONOMY_V1_PATH)
+
+    def judgment(rollout: str, judge: str, code: str, category: str) -> dict[str, object]:
+        return _result_record(
+            rollout,
+            taxonomy_sha256=taxonomy_hash,
+            model=judge,
+            selected_code=code,
+            selected_label=code,
+            selected_path=["Failure", category, code],
+        )
+
+    results = _write_jsonl(tmp_path / "calibration.jsonl", [
+        judgment("incorrect-arithmetic", "a", "RSN-INF", "Reasoning"),
+        judgment("incorrect-arithmetic", "b", "RSN-INF", "Reasoning"),
+        judgment("valid-answer-rejected", "a", "GRD-EQV", "Grader"),
+        judgment("valid-answer-rejected", "b", "GRD-EQV", "Grader"),
+        judgment("disputed-cause", "a", "RSN-INF", "Reasoning"),
+        judgment("disputed-cause", "b", "GRD-EQV", "Grader"),
+        judgment("incomplete-trace", "a", NO_SUP, "Unattributed"),
+        judgment("incomplete-trace", "b", NO_SUP, "Unattributed"),
+        judgment("only-one-verdict", "a", "RSN-INF", "Reasoning"),
+        _result_record(
+            "only-one-verdict",
+            status="error",
+            taxonomy_sha256=taxonomy_hash,
+            judge={"provider": "chat", "model": "b", "api": "chat_completions", "attempted": True},
+        ),
+    ])
+
+    data = report.build_report([results], taxonomy=TAXONOMY_V1_PATH)
+    rollouts = {row["rollout_id"]: row for row in data["rollouts"]}
+    actual = {
+        name: (row["selected_code"], row["fault_side"], row["decision"], row["judge_count"])
+        for name, row in rollouts.items()
+    }
+    assert actual == {
+        "incorrect-arithmetic": ("RSN-INF", "model", "accept", 2),
+        "valid-answer-rejected": ("GRD-EQV", "grader", "accept", 2),
+        "disputed-cause": (report.JUDGES_DISAGREE_CODE, "mixed", "review", 2),
+        "incomplete-trace": (NO_SUP, "unattributed", "review", 2),
+        "only-one-verdict": ("RSN-INF", "model", "accept", 1),
+    }
+    assert data["meta"]["records"] == 9
+    assert data["meta"]["diagnosed_rollouts"] == 5
+    disagreements = data["agreement"]["disagreements"]
+    assert [(row["rollout_id"], row["agreement_level"]) for row in disagreements] == [
+        ("disputed-cause", "different_category"),
+    ]
+    assert sum(row["attempted"] for row in data["judge_attempts"]) == 10
+    assert sum(row["failed"] for row in data["judge_attempts"]) == 1
+
+
 def test_report_error_redacts_secrets_and_home_paths() -> None:
     message = (
         f"failed at {Path.home()}/private?api_key=secret-value and /tmp/private/file "

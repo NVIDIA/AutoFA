@@ -81,6 +81,13 @@ def _nearly_integral(*vals: float, eps: float = 1e-6) -> bool:
     return all(abs(float(v) - round(float(v))) <= eps for v in vals)
 
 
+def _finite_non_negative(name: str, value: float) -> float:
+    result = float(value)
+    if not math.isfinite(result) or result < 0:
+        raise ValueError(f"{name} must be finite and >= 0, got {result!r}")
+    return result
+
+
 def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
     """2×2 cells: a=flagged fail, b=flagged pass, c=unflagged fail, d=unflagged pass.
 
@@ -89,7 +96,10 @@ def contingency(a: float, b: float, c: float, d: float) -> dict[str, Any]:
     point estimate (Haldane-Anscombe / Firth when a cell is empty); its Wald CI
     is omitted under separation because it is known to be misleading.
     """
-    a_f, b_f, c_f, d_f = float(a), float(b), float(c), float(d)
+    a_f = _finite_non_negative("a", a)
+    b_f = _finite_non_negative("b", b)
+    c_f = _finite_non_negative("c", c)
+    d_f = _finite_non_negative("d", d)
     n = a_f + b_f + c_f + d_f
     n_fail = a_f + c_f
     n_pass = b_f + d_f
@@ -326,8 +336,8 @@ class StreamingBucketAccumulator:
         item_id: str | None = None,
         weight: float = 1.0,
     ) -> None:
-        w = float(weight)
-        if w <= 0:
+        w = _finite_non_negative("weight", weight)
+        if w == 0:
             return
         if abs(w - 1.0) > 1e-9:
             self._weighted = True
@@ -360,20 +370,22 @@ class StreamingBucketAccumulator:
         error: str | None = None, item_id: str | None = None,
     ) -> None:
         """Record an unresolved execution, never a negative detector prediction."""
+        w = _finite_non_negative("weight", weight)
         self.errors += 1
         if is_correct:
-            self.error_pass += weight
+            self.error_pass += w
         else:
-            self.error_fail += weight
+            self.error_fail += w
         if error and len(self.error_examples) < 3:
             self.error_examples.append({"item_id": item_id or "", "error": error[:300]})
 
     def note_abstention(self, *, is_correct: bool, weight: float = 1.0) -> None:
+        w = _finite_non_negative("weight", weight)
         self.n_abstained += 1
         if is_correct:
-            self.abstained_pass += weight
+            self.abstained_pass += w
         else:
-            self.abstained_fail += weight
+            self.abstained_fail += w
 
     def abstention_bounds(self, scores: dict) -> dict:
         return self._missing_bounds(scores, self.abstained_fail, self.abstained_pass)

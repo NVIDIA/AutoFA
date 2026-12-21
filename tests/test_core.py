@@ -139,6 +139,46 @@ def test_contingency_two_class_precision_value_is_unchanged():
     assert s["youden_j"] == pytest.approx(0.6)
 
 
+@pytest.mark.parametrize("cells,cell", [
+    ((-1, -2, -3, -4), "a"),
+    ((-0.1, 2, 3, 4), "a"),
+    ((float("nan"), 1, 1, 1), "a"),
+    ((float("inf"), 1, 1, 1), "a"),
+    ((1, -1, 1, 1), "b"),
+    ((1, 1, float("nan"), 1), "c"),
+    ((1, 1, 1, float("-inf")), "d"),
+])
+def test_contingency_rejects_negative_or_non_finite_cells(cells, cell):
+    with pytest.raises(ValueError, match=rf"^{cell} must be finite and >= 0"):
+        contingency(*cells)
+
+
+def test_contingency_accepts_fractional_cells():
+    s = contingency(2.4, 0, 2.4, 6)
+    assert s["recall"] == pytest.approx(0.5)
+    assert s["n_items"] == pytest.approx(10.8)
+    assert s["fisher_p"] is None
+
+
+@pytest.mark.parametrize("weight", [-1.0, float("nan"), float("inf"), float("-inf")])
+def test_streaming_accumulator_rejects_bad_weights(weight):
+    acc = StreamingBucketAccumulator()
+    with pytest.raises(ValueError, match=r"^weight must be finite and >= 0"):
+        acc.update("flagged", is_correct=False, weight=weight)
+    with pytest.raises(ValueError, match=r"^weight must be finite and >= 0"):
+        acc.note_error(is_correct=False, weight=weight)
+    with pytest.raises(ValueError, match=r"^weight must be finite and >= 0"):
+        acc.note_abstention(is_correct=True, weight=weight)
+    assert acc.n_items == 0 and acc.errors == 0 and acc.n_abstained == 0
+
+
+def test_streaming_accumulator_still_skips_zero_weight_updates():
+    acc = StreamingBucketAccumulator()
+    acc.update("flagged", is_correct=False, weight=0)
+    assert acc.n_items == 0
+    assert acc.finalize() == []
+
+
 def test_extract_metrics_keeps_unavailable_within_parent_precision_unavailable():
     """An explicitly unavailable within-parent ppv must not fall back to the
     corpus score: the parent-defined subset needs its own outcome support."""

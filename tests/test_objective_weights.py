@@ -180,6 +180,70 @@ def test_task_recall_unavailable_never_uses_attempt_recall_or_fabricates_zero(mi
     assert point_from_scores(fn["scores"], cfg.objective_axes) is None
 
 
+@pytest.mark.parametrize("invalid", [None, float("nan"), float("inf"), -0.1, 1.1, True, "0.9"])
+def test_unavailable_or_invalid_ppv_is_not_a_measured_zero(invalid):
+    cfg = Config()
+    fn = {"name": "unavailable", "scores": {
+        "evaluated": True, "ppv_at_pi0": invalid, "task_recall": 0.5,
+        "task_recall_scope": "full_selected_corpus", "behavior_purity": 0.5,
+    }}
+    good = {"name": "good", "scores": {
+        "evaluated": True, "ppv_at_pi0": 0.5, "task_recall": 0.5,
+        "task_recall_scope": "full_selected_corpus", "behavior_purity": 0.5,
+    }}
+    assert point_from_scores(fn["scores"], cfg.objective_axes) is None
+    ranked = rank_functions([fn, good], config=cfg)
+    assert ranked[0]["name"] == "good"
+    assert not ranked[1]["ranking"]["eligible"]
+    assert ranked[1]["ranking"]["status"] == "objective_unavailable"
+    metrics = library_frontier_metrics([fn, good], config=cfg)
+    assert metrics["points"] == [(0.5, 0.5, 0.5)]
+    assert metrics["n_research_candidates"] == 1
+    del fn["scores"]["ppv_at_pi0"]
+    assert point_from_scores(fn["scores"], cfg.objective_axes) is None
+
+
+def test_measured_zero_ppv_and_rate_aliases_still_rank():
+    cfg = Config()
+    fn = {"name": "zero", "scores": {
+        "evaluated": True, "ppv_at_pi0": 0, "task_recall": 0.5,
+        "task_recall_scope": "full_selected_corpus", "behavior_purity": 0.5,
+    }}
+    assert point_from_scores(fn["scores"], cfg.objective_axes) == (0.0, 0.5, 0.5)
+    assert rank_functions([fn], config=cfg)[0]["ranking"]["eligible"]
+    # Pin existing alias behavior: the axis-named measured zero wins.
+    assert point_from_scores(
+        {"raw_ppv": 0, "precision": 0.9}, ["raw_ppv"],
+    ) == (0.0,)
+    assert point_from_scores(
+        {"precision": 0, "raw_ppv": 0.9}, ["precision"],
+    ) == (0.0,)
+    assert point_from_scores({"raw_ppv": None, "precision": None}, ["precision"]) is None
+    assert point_from_scores({"sensitivity": 0.25}, ["recall"]) == (0.25,)
+    assert point_from_scores({"sensitivity": float("nan")}, ["recall"]) is None
+    assert point_from_scores({"recall": None, "sensitivity": None}, ["recall"]) is None
+    assert point_from_scores({}, ["pct_caught"]) is None
+    assert point_from_scores(
+        {"a": 1, "b": 1, "c": 1, "d": 1}, ["pct_caught"],
+    ) == (0.5,)
+    assert point_from_scores(
+        {"n_flagged": 5, "n_items": 10}, ["pct_caught"],
+    ) == (0.5,)
+    # A fabricated-zero point could sit on the front and drag frontier_value
+    # down; excluding it leaves the measured detector's value.
+    good = {"name": "good", "scores": {
+        "evaluated": True, "ppv_at_pi0": 0.5, "task_recall": 0.5,
+        "task_recall_scope": "full_selected_corpus", "behavior_purity": 0.5,
+    }}
+    unavailable = {"name": "unavailable", "scores": {
+        "evaluated": True, "ppv_at_pi0": None, "task_recall": 0.9,
+        "task_recall_scope": "full_selected_corpus", "behavior_purity": 0.9,
+    }}
+    metrics = library_frontier_metrics([good, unavailable], config=cfg)
+    assert metrics["frontier_value"] == pytest.approx(0.5)
+    assert metrics["points"] == [(0.5, 0.5, 0.5)]
+
+
 def test_task_recall_zero_is_measured_and_inactive_task_axis_does_not_block_ranking():
     cfg = Config()
     fn = {"name": "zero", "scores": {

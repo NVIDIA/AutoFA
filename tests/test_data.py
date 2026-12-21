@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import os
 import subprocess
@@ -129,6 +130,23 @@ def test_sample_items_reaches_every_benchmark(tmp_path: Path):
     assert {str(it.get("benchmark")) for it in out["items"]} == set(benches)
 
 
+def test_sample_items_reads_string_labels(tmp_path: Path):
+    # A generic Parquet file may store is_correct as text; "false" must read
+    # as a failure, not as truthy. Regression: bool("false") is True, which
+    # graded every failed outcome as a success.
+    path = tmp_path / "string_labels.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {"model_id": "m", "benchmark": "b", "problem_id": str(i), "run_idx": 0,
+         "is_correct": label, "response_text": f"answer {i} " + ("x" * 40),
+         "reasoning_text": ""}
+        for i, label in enumerate(["false", "false", "true", "true"])
+    ]), path)
+    ds = Dataset(parquet_paths=[path], model_id="m")
+    out = sample_items(ds, n_fail=4, n_pass=4, prefer_informative=False, seed=3)
+    assert out["n_fail"] == 2 and out["n_pass"] == 2
+    assert {it["problem_id"] for it in out["items"]} == {"0", "1", "2", "3"}
+
+
 def test_get_item_via_identity_index(tmp_path: Path):
     path = tmp_path / "indexed.parquet"
     _write_tiny_parquet(path, n=100, split=50, row_group_size=10)
@@ -137,6 +155,51 @@ def test_get_item_via_identity_index(tmp_path: Path):
     assert result["ok"] is True and result["item"]["_item_id"] == item_id
     assert "answer 99" in result["item"]["response_text"]
     assert (path.parent / f"{path.stem}.autofa_id_index.json").is_file()
+
+
+def test_identity_index_rebuilds_a_stale_label_cache(tmp_path: Path):
+    # A cache written before string labels were parsed stored "c": true for
+    # every "false" row (bool("false") is True) under the identity-v3
+    # fingerprint. The v4 fingerprint must refuse that cache and rebuild, so
+    # the labels flip to their stated outcomes.
+    path = tmp_path / "stale_labels.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {"model_id": "m", "benchmark": "b", "problem_id": str(i), "run_idx": 0,
+         "is_correct": label, "response_text": f"answer {i}", "reasoning_text": ""}
+        for i, label in enumerate(["false", "false", "true", "true"])
+    ]), path)
+    fresh = Dataset(parquet_paths=[path], model_id="m").identity_index()
+    assert [r.is_correct for r in fresh.rows] == [False, False, True, True]
+
+    cache_path = path.parent / f"{path.stem}.autofa_id_index.json"
+    payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    st = path.stat()
+    v3_fingerprint = hashlib.sha1("\n".join([
+        "identity-v3-unique",
+        f"{path.resolve()}\0{st.st_mtime_ns}\0{st.st_size}",
+    ]).encode()).hexdigest()
+    payload["fingerprint"] = v3_fingerprint
+    for row in payload["rows"]:
+        row["c"] = True  # v3 semantics: every string label read as correct.
+    cache_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    rebuilt = Dataset(parquet_paths=[path], model_id="m").identity_index()
+    assert rebuilt.fingerprint != v3_fingerprint
+    assert [r.is_correct for r in rebuilt.rows] == [False, False, True, True]
+
+
+def test_identity_index_error_names_the_file_and_item(tmp_path: Path):
+    path = tmp_path / "bad_label.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {"model_id": "m", "benchmark": "b", "problem_id": "7", "run_idx": 0,
+         "is_correct": "yes", "response_text": "answer", "reasoning_text": ""},
+    ]), path)
+    ds = Dataset(parquet_paths=[path], model_id="m")
+    with pytest.raises(ValueError) as excinfo:
+        ds.identity_index()
+    message = str(excinfo.value)
+    assert "bad_label.parquet" in message and "m|b|7|0" in message
+    assert isinstance(excinfo.value.__cause__, ValueError)
 
 
 def test_iter_batches_and_peek_chunk_apply_the_benchmark_filter(tmp_path: Path):

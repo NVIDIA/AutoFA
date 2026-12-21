@@ -30,7 +30,7 @@ from autofa.metrics.verdicts import current_behavior_scores, verdict_for_scores
 from autofa.reports.failure_cards import build_data
 from autofa.session.discovery_target import discovery_good_target, discovery_grade_assessment
 from autofa.session.research_status import read_research_status, write_research_status
-from autofa.session.task_coverage import task_coverage_prompt, task_coverage_snapshot
+from autofa.session.task_coverage import _association, task_coverage_prompt, task_coverage_snapshot
 from autofa.session.task_progress import final_validation_handoff, observe_task_progress
 
 from support.repair_review import _runtime
@@ -1531,3 +1531,26 @@ def test_research_handoff_keeps_existing_strict_target_and_progress_policy(runti
     assert not final_validation_handoff(runtime, progress, target, ready=True)[
         "ready_for_final_validation"
     ]
+
+
+def test_association_tolerates_weighted_cell_rounding_above_inventory_total():
+    a = 0.0
+    for _ in range(6):
+        a += 7 / 6
+    assert a > 7
+    failed = {f"f{i}": f"task-f{i}" for i in range(7)}
+    passed = {f"p{i}": f"task-p{i}" for i in range(6)}
+    inventory = {
+        "n_items": 13, "n_failed_attempts": 7, "n_passed_attempts": 6,
+        "task_by_failed_item_id": failed, "task_by_item_id": {**failed, **passed},
+    }
+    scores = {
+        "evaluated": True, "sampled": True, "evaluation_scope_complete": True,
+        "a": a, "b": 0.0, "c": 0.0, "d": 6.0,
+        "n_scored": 12, "n_insufficient": 1, "n_unresolved": 1,
+        "n_items": a + 6.0, "n_flagged": a, "n_fail_caught": a,
+        "evaluation_item_ids": list(failed) + list(passed),
+        "sample_n": 13, "sample_frame_n": 13,
+    }
+    result = _association(scores, inventory, set(list(failed)[:6]))
+    assert result is not None and result["c"] == 0

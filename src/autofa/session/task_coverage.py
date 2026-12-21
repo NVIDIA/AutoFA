@@ -134,7 +134,7 @@ def _association(scores: dict, inventory: dict, positives: set[str]) -> dict | N
     if (scores.get("evaluation_scope_complete") is not True
             and scores.get("eval_mode") != "capped"):
         return None
-    return contingency(a, b, n_fail - a, n_pass - b)
+    return contingency(a, b, max(0.0, n_fail - a), max(0.0, n_pass - b))
 
 
 def task_coverage_snapshot(rt: Any, *, include_task_ids: bool = False) -> dict[str, Any]:
