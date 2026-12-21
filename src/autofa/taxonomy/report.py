@@ -367,7 +367,12 @@ def _event_lane(reference: Any) -> str:
 
 def _causal_chain_source_label(item: dict[str, Any]) -> str:
     if "source_type" not in item and "artifact_ref" not in item:
-        return f"source ref {item.get('event_ref', '—')}"
+        reference = item.get("event_ref")
+        if isinstance(reference, dict):
+            lane = _event_lane(reference)
+            idx = _event_index(reference)
+            return f"source ref {lane + ':' if lane else ''}{idx if idx is not None else '—'}"
+        return f"source ref {reference if reference is not None else '—'}"
     if item.get("source_type") == "trace_event":
         reference = item.get("event_ref")
         lane = _event_lane(reference)
@@ -1563,9 +1568,10 @@ function renderOverview(){const filteredRows=filtered(),rows=filteredRows.filter
 function sortRows(rows){const counts={};rows.forEach(c=>counts[c.benchmark]=(counts[c.benchmark]||0)+1);const rank=Object.fromEntries(Object.entries(counts).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([benchmark],index)=>[benchmark,index])),byBenchmark=(a,b)=>rank[a.benchmark]-rank[b.benchmark]||String(a.task_id).localeCompare(String(b.task_id))||a.repeat-b.repeat,cmp={benchmark:byBenchmark,mode:(a,b)=>String(a.display_mode).localeCompare(String(b.display_mode)),review:(a,b)=>(a.decision==='review'?0:1)-(b.decision==='review'?0:1),support:(a,b)=>supportRank(a)-supportRank(b)}[SORT];return [...rows].sort((a,b)=>cmp(a,b)||byBenchmark(a,b))}
 const SUPPORT_ORDER={insufficient:0,partial:1,complete:2},supportRank=c=>SUPPORT_ORDER[c.evidence_support]??3;
 function renderCases(){const rows=sortRows(filtered(true)),pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));PAGE=Math.min(PAGE,pages-1);const start=PAGE*PAGE_SIZE,page=rows.slice(start,start+PAGE_SIZE),summary=rows.length?`${rows.length} matching results · showing ${start+1}–${start+page.length}`:'No matching results';document.getElementById('case-count').textContent=summary;document.getElementById('case-rows').innerHTML=page.map(c=>`<tr class="click" data-id="${esc(c.report_key)}"><td><b>${esc(c.benchmark)}</b><br/>${c.viewer_url?`<a class="source mono" href="${esc(c.viewer_url)}">${esc(c.task_id)}:${c.repeat} ↗</a>`:`<span class="sub">${esc(c.task_id)}:${c.repeat}</span>`}</td><td>${esc(c.display_mode)}<br/><button class="term-link" data-term="${esc(c.selected_code)}">${esc(shownCode(c.selected_code))}</button></td><td>${localized(c)}<br/><span class="sub">${esc(LOCALIZATION_LABELS[c.localization_status]||c.localization_status)}</span></td><td>${esc(c.evidence_support)}</td><td>${statusCell(c)}</td></tr>`).join('');document.getElementById('case-pager').innerHTML=pages>1?`<button class="btn" data-page="-1" ${PAGE===0?'disabled':''}>Previous</button><span>Page ${PAGE+1} of ${pages}</span><button class="btn" data-page="1" ${PAGE===pages-1?'disabled':''}>Next</button>`:''}
-function localized(c){const j=lead(c);if(!j)return picks(c).map(p=>`<div class="sub">${esc(p)}</div>`).join('');const e=j.critical_event;return `<b>${e?.event_ref==null?'Unknown':`Event ${esc(e.event_ref)}`}</b><br/>${esc(trunc(e?.failure,170))}`}
+function formatEventRef(ref){if(ref==null)return null;if(typeof ref==='object'){const idx=ref.event_idx??ref.event_ref;if(idx==null)return null;const lane=ref.lane&&ref.lane!=='conversation'?` (${ref.lane})`:'';return `Event ${idx}${lane}`}return `Event ${ref}`}
+function localized(c){const j=lead(c);if(!j)return picks(c).map(p=>`<div class="sub">${esc(p)}</div>`).join('');const e=j.critical_event,label=formatEventRef(e?.event_ref);return `<b>${label==null?'Unknown':esc(label)}</b><br/>${esc(trunc(e?.failure,170))}`}
 const sourceRef=item=>item.source_url?`<a class="source" href="${esc(item.source_url)}" target="_blank" rel="noopener">${esc(item.source_label)} ↗</a>`:`<b>${esc(item.source_label)}</b>`;
-const criticalRef=c=>c.critical_event?.event_ref==null?'Unknown':c.critical_event_url?`<a class="source" href="${esc(c.critical_event_url)}" target="_blank" rel="noopener">Event ${esc(c.critical_event.event_ref)} ↗</a>`:`Event ${esc(c.critical_event.event_ref)}`;
+const criticalRef=c=>{const label=formatEventRef(c.critical_event?.event_ref);return label==null?'Unknown':c.critical_event_url?`<a class="source" href="${esc(c.critical_event_url)}" target="_blank" rel="noopener">${esc(label)} ↗</a>`:esc(label)};
 function inspect(id,index){
   const r=D.rollouts.find(x=>x.report_key===id);if(!r)return;
   const own=S.judge===CONSENSUS?-1:r.judgments.findIndex(j=>j.judge_name===S.judge),idx=index??(own>=0?own:r.representative??0),c=r.judgments[idx],view=own>=0?judgeView(r,r.judgments[own]):r;
