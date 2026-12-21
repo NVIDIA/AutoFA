@@ -455,6 +455,22 @@ def test_field_policy_rejects_mistyped_settings(kwargs, match):
         policy_from_settings(**kwargs)
 
 
+def test_field_policy_preserves_exact_field_names():
+    # Dataset keys can carry leading/trailing whitespace, and the sandbox
+    # matches names exactly. Trimming a configured ban would move it to a
+    # different key and let the banned field through in metadata mode.
+    pol = policy_from_settings(
+        detector_fields="metadata", banned_fields=[" judge_text "]
+    )
+    assert not pol.is_allowed(" judge_text ")
+
+    custom = policy_from_settings(
+        detector_fields="custom", allowed_fields=[" custom_text "]
+    )
+    assert custom.is_allowed(" custom_text ")
+    assert not custom.is_allowed("custom_text")
+
+
 @pytest.mark.parametrize("compiled", [False, True], ids=["module", "compiled"])
 @pytest.mark.parametrize("name", [
     "findall", "finditer", "fullmatch", "match", "search", "split", "sub", "subn",

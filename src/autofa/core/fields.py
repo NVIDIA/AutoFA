@@ -155,7 +155,10 @@ def _field_names(name: str, value: Iterable[str]) -> frozenset[str]:
     for field_name in value:
         if not isinstance(field_name, str) or not field_name.strip():
             raise ValueError(f"{name} must be a list of nonblank field names")
-        names.add(field_name.strip())
+        # Preserve the name exactly: dataset keys may carry leading or
+        # trailing whitespace, and the sandbox matches keys exactly, so
+        # trimming here would move a ban (or allow) to a different field.
+        names.add(field_name)
     return frozenset(names)
 
 
