@@ -445,8 +445,7 @@ def verification_illusion_marathon(item, llm_client=None):
     ({"extra_allowed_fields": "scratchpad"}, "extra_allowed_fields must be a list"),
     ({"banned_fields": "judge_text"}, "banned_fields must be a list"),
     ({"banned_fields": {"judge_text": True}}, "banned_fields must be a list"),
-    ({"banned_fields": ["judge_text", 1]}, "banned_fields must be a list of nonblank"),
-    ({"allowed_fields": [""]}, "allowed_fields must be a list of nonblank"),
+    ({"banned_fields": ["judge_text", 1]}, "banned_fields must be a list of field names"),
 ])
 def test_field_policy_rejects_mistyped_settings(kwargs, match):
     # A quoted TOML boolean must not turn the anti-cheat policy fail-open, and
@@ -469,6 +468,35 @@ def test_field_policy_preserves_exact_field_names():
     )
     assert custom.is_allowed(" custom_text ")
     assert not custom.is_allowed("custom_text")
+
+    # A whitespace-only name is still an exact dataset key: an operator who
+    # banned it must keep that ban, not be refused at load time.
+    spaced = policy_from_settings(detector_fields="metadata", banned_fields=["   "])
+    assert not spaced.is_allowed("   ")
+    assert spaced.is_allowed("  ")
+
+    # Same for the empty name, which the base also banned exactly.
+    empty = policy_from_settings(detector_fields="metadata", banned_fields=[""])
+    assert not empty.is_allowed("")
+
+
+def test_field_policy_accepts_any_iterable_of_names():
+    # The builder advertises Iterable[str], so generators and other
+    # iterables must work, not just list/tuple/set.
+    pol = policy_from_settings(
+        detector_fields="metadata",
+        banned_fields=(name for name in ["judge_text", "   "]),
+    )
+    assert not pol.is_allowed("judge_text")
+    assert not pol.is_allowed("   ")
+
+    custom = policy_from_settings(
+        detector_fields="custom",
+        allowed_fields=iter(["custom_text"]),
+        extra_allowed_fields=map(str, ["extra_text"]),
+    )
+    assert custom.is_allowed("custom_text")
+    assert custom.is_allowed("extra_text")
 
 
 @pytest.mark.parametrize("compiled", [False, True], ids=["module", "compiled"])

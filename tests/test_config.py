@@ -351,6 +351,19 @@ def test_mistyped_detector_field_settings_are_rejected(project, line):
         config.load_config()
 
 
+def test_config_generator_banned_fields_survive_validation():
+    # Validation must not consume a one-shot iterable and leave later
+    # policy builds with no ban.
+    from autofa.core.fields import get_field_policy
+
+    cfg = config.Config(
+        detector_fields="metadata",
+        banned_fields=(name for name in ["judge_text"]),
+    )
+    assert cfg.banned_fields == ["judge_text"]
+    assert not get_field_policy(cfg).is_allowed("judge_text")
+
+
 def test_agent_prompt_identifies_actual_config_source(project):
     from autofa.session.prompts import build_system_prompt
 

@@ -193,6 +193,19 @@ def validate_detector_field_settings(cfg: Any) -> None:
                  "extra_allowed_fields", "banned_fields"):
         if getattr(cfg, name) is None:
             raise ValueError(f"{name} must not be null")
+    # Materialise one-shot iterables (e.g. a generator passed in code) back
+    # onto the config, or validation would consume them and every later
+    # policy build would silently see no field names. Mistyped values are
+    # left untouched for policy_from_settings to reject.
+    from collections.abc import Mapping
+
+    for name in ("allowed_fields", "extra_allowed_fields", "banned_fields"):
+        value = getattr(cfg, name)
+        if not isinstance(value, (str, bytes, Mapping)):
+            try:
+                setattr(cfg, name, list(value))
+            except TypeError:
+                pass
     policy_from_settings(
         detector_fields=cfg.detector_fields,
         allow_metadata=cfg.allow_metadata,

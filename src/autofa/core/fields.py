@@ -26,7 +26,7 @@ Users can switch to ``metadata`` or ``custom`` in the active AutoFA config.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -149,15 +149,22 @@ class FieldPolicy:
 def _field_names(name: str, value: Iterable[str]) -> frozenset[str]:
     # A bare string is iterable, so without this check a mistyped
     # allowed_fields = "response_text" silently becomes one-character names.
-    if not isinstance(value, (list, tuple, set, frozenset)):
+    # A mapping would silently become its keys. Any other iterable of names
+    # (list, tuple, set, generator, ...) is materialised as advertised.
+    if isinstance(value, (str, bytes, Mapping)):
         raise ValueError(f"{name} must be a list of field names")
+    try:
+        iterator = iter(value)
+    except TypeError:
+        raise ValueError(f"{name} must be a list of field names") from None
     names = set()
-    for field_name in value:
-        if not isinstance(field_name, str) or not field_name.strip():
-            raise ValueError(f"{name} must be a list of nonblank field names")
+    for field_name in iterator:
+        if not isinstance(field_name, str):
+            raise ValueError(f"{name} must be a list of field names")
         # Preserve the name exactly: dataset keys may carry leading or
-        # trailing whitespace, and the sandbox matches keys exactly, so
-        # trimming here would move a ban (or allow) to a different field.
+        # trailing whitespace, or be whitespace only or empty, and the
+        # sandbox matches keys exactly, so trimming or refusing here
+        # would move or drop a ban (or allow) for a different field.
         names.add(field_name)
     return frozenset(names)
 
