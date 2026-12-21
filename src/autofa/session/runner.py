@@ -53,7 +53,7 @@ def _readiness_error(readiness: dict[str, Any]) -> DetectorReadinessError:
     from autofa.session.detector_service import failure_kind
 
     reason = readiness.get("reason", readiness)
-    kind = None
+    kind = "unclassified"
     if isinstance(reason, dict) and reason.get("error"):
         probe_error = RuntimeError(str(reason["error"]))
         status = (reason.get("diagnostic") or {}).get("status_code")

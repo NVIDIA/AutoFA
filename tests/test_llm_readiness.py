@@ -21,6 +21,7 @@ from autofa.session.llm_readiness import (
     llm_readiness_guidance,
     recheck_saved_routing,
 )
+from autofa.ui import errors
 from autofa.util.atomic import atomic_write_json
 
 from support.discovery import interactive as interactive
@@ -198,6 +199,16 @@ def test_required_readiness_error_classifies_the_probe_failure(startup, probe, f
     assert error.failure_kind == failure_kind
     assert str(error) == f"Required detector endpoint readiness failed: {readiness}"
     assert "failure_kind" not in readiness
+
+
+def test_required_readiness_error_without_recorded_error_is_unclassified(tmp_path, monkeypatch):
+    error = runner._readiness_error({"outcome": "unresolved"})
+    assert error.failure_kind == "unclassified"
+
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path))
+    console = Console(file=StringIO(), width=400)
+    errors.show_action_error(error, console=console, wait=False)
+    assert "Check VPN/network access to the API" not in console.file.getvalue()
 
 
 @pytest.mark.parametrize("kind", ["auth", "timeout"])
