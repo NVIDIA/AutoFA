@@ -27,6 +27,37 @@ paper and describes its adaptation. Taxonomy classification reports, including t
 example reports in `eval_data/example_reports/`, reproduce these definitions and
 credit the paper.
 
+## Bundled evaluation data
+
+`eval_data/shellbench-astra.tar.zst` and `eval_data/shellbench-fable.tar.zst` contain
+agent evaluation traces from the ShellBench benchmark, used as example rollouts for the
+AutoFA tutorial in `eval_data/README.md`.
+
+**Source:** ShellBench public task traces, produced by the OpenClaw Foundation and
+Parsewave as part of the study
+[*ShellBench: What Matters More for AI Agents, Models, or Harness for Everyday Tasks*](https://arxiv.org/abs/2611.32946)
+(Koc et al., arXiv:2611.32946, 2026). The 20 public tasks are released at
+[ShellBench/public-tasks](https://github.com/ShellBench/public-tasks) and
+[OpenClaw/ShellBench](https://huggingface.co/datasets/OpenClaw/ShellBench).
+
+**License:** Apache-2.0. Contributed with the permission of the data owners.
+
+**Contents:** Harbor-format rollout traces for two model configurations —
+`openai/gpt-6-astra` running in the Codex harness and `claude-fable-5.2` running in the
+claude-code harness — each at three reasoning-effort levels (low, medium, high), across
+the 20 publicly released ShellBench tasks (3 rollouts per task per effort level, 180
+rollouts per archive). Each rollout includes `result.json`, `agent/trajectory.json`
+(ATIF-v1.7), and verifier outputs. Workspace artifacts and raw agent console logs are
+excluded.
+
+**Adaptation:** The rollouts are regrouped into one Harbor job per model and effort level
+(for example `claude-code-fable-5.2-high/`), with each rollout directory named
+`<task>__<n>`. Each job root has a synthetic `config.json` containing `"jobs_dir"`, which
+satisfies the AutoFA Harbor reader's landmark requirement for standalone job discovery,
+and an `eval_metadata.json` naming the model, benchmark, effort level and harness. Neither
+file is present in the original trace storage. Infrastructure details (hostnames, judge
+endpoints, provider routing and internal paths) have been redacted.
+
 ## Dependency notice snapshot
 
 This inventory records the runtime dependency resolution on **2026-10-30**. It

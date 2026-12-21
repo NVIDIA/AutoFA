@@ -1,9 +1,18 @@
 # Tutorial: explore and run AutoFA on bundled rollouts
 
 These archives contain example rollouts, so you can test AutoFA without running
-evaluations yourself. Each config reproduces the updated setup: up to 1,362
-failed rollouts, two Codex agentic taxonomy passes, and four workers. Run all
-commands from the repository root.
+evaluations yourself. Run all commands from the repository root.
+
+Two benchmark datasets are included:
+
+- **LiveCodeBench** — three models (`Inkling-Small`, `GLM-5.3-Flash`, `Nemotron-Super`) on
+  a coding benchmark, NeMo Gym format. Up to 1,362 failed rollouts each, two Codex agentic
+  taxonomy passes, four workers.
+- **ShellBench** — two models (`GPT-6 Astra` via Codex, `Claude Fable 5.2` via claude-code)
+  on 20 public everyday-task scenarios from [ShellBench](https://arxiv.org/abs/2611.32946),
+  Harbor format. 180 rollouts each (20 tasks × 3 effort levels × 3 rollouts), imported as
+  three 60-rollout runs per model (one per effort level). The 68 failed rollouts in each
+  archive are classified, with two Codex agentic taxonomy passes and four workers.
 
 ## Example reports
 
@@ -50,6 +59,8 @@ Run `codex login` if needed.
 
 ## 2. Extract the example rollouts
 
+**LiveCodeBench:**
+
 ```sh
 mkdir -p eval_data/uncompressed
 zstd -dc eval_data/inkling.tar.zst | tar -xf - -C eval_data/uncompressed
@@ -57,9 +68,18 @@ zstd -dc eval_data/glm.tar.zst | tar -xf - -C eval_data/uncompressed
 zstd -dc eval_data/super.tar.zst | tar -xf - -C eval_data/uncompressed
 ```
 
+**ShellBench:**
+
+```sh
+zstd -dc eval_data/shellbench-astra.tar.zst | tar -xf - -C eval_data/uncompressed
+zstd -dc eval_data/shellbench-fable.tar.zst | tar -xf - -C eval_data/uncompressed
+```
+
 ## 3. Run AutoFA
 
-These commands can make thousands of Codex model calls:
+These commands make Codex model calls for taxonomy classification.
+
+**LiveCodeBench** (up to thousands of calls each):
 
 ```sh
 export AUTOFA_HOME="$PWD/.tmp/autofa-eval-data"
@@ -68,8 +88,18 @@ uv run --no-sync autofa run --config eval_data/glm.yaml --once
 uv run --no-sync autofa run --config eval_data/super.yaml --once
 ```
 
+**ShellBench** (68 failed rollouts each, out of 180):
+
+```sh
+export AUTOFA_HOME="$PWD/.tmp/autofa-eval-data"
+uv run --no-sync autofa run --config eval_data/shellbench-astra.yaml --once
+uv run --no-sync autofa run --config eval_data/shellbench-fable.yaml --once
+```
+
 Reports are written to:
 
 - `eval_data/outputs/inkling/report.html`
 - `eval_data/outputs/glm/report.html`
 - `eval_data/outputs/super/report.html`
+- `eval_data/outputs/shellbench-astra/report.html`
+- `eval_data/outputs/shellbench-fable/report.html`
