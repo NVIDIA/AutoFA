@@ -309,6 +309,26 @@ def test_harbor_tool_results_labels_metadata_and_artifacts(tmp_path):
     assert captured["task_id"] == "harbor/task"
 
 
+def test_harbor_reads_atif_v1_8_trajectory_with_audio_part(tmp_path):
+    run = harbor_run(tmp_path / "harbor", text="tool output")
+    path = run / "trial" / "agent" / "trajectory.json"
+    doc = json.loads(path.read_text())
+    doc["schema_version"] = "ATIF-v1.8"
+    doc["steps"][0]["message"] = [
+        {"type": "text", "text": "Read the file"},
+        {"type": "audio", "source": {"media_type": "audio/wav",
+                                     "path": "audio/question.wav", "duration_sec": 1.5}},
+    ]
+    path.write_text(json.dumps(doc))
+    result = import_local_run(run)
+    diagnostics = json.loads((result.parquet_path.parent / "diagnostics.json").read_text())
+    assert not any("unreadable" in json.dumps(f) for f in diagnostics["findings"])
+    row = first_row(result.parquet_path)
+    assert "tool output" in trace.observations(row)
+    steps = json.dumps(json.loads(row["response_text"])["steps"])
+    assert all(text in steps for text in ("Read the file", "audio/question.wav", "Finished"))
+
+
 def test_harbor_retains_complete_verifier_reports_logs_and_spills(tmp_path):
     from autofa.taxonomy.sources import LocalOutcomeSource
 

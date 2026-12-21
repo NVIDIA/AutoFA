@@ -108,8 +108,13 @@ ATIF_17 = Decoder(
     decides=_says("ATIF-v1.7"),
     because="the ATIF document says schema_version ATIF-v1.7",
 )
+ATIF_18 = Decoder(
+    "atif-v1.8",
+    decides=_says("ATIF-v1.8"),
+    because="the ATIF document says schema_version ATIF-v1.8",
+)
 
-ATIF_CANDIDATES = (ATIF_12, ATIF_15, ATIF_16, ATIF_17)
+ATIF_CANDIDATES = (ATIF_12, ATIF_15, ATIF_16, ATIF_17, ATIF_18)
 
 #: Why an `Order` ranks these decoders, wherever one must.
 TRAJECTORY_BECAUSE = (
@@ -183,7 +188,7 @@ def atif_rows(step: dict, idx: int) -> list[dict]:
 
 
 def atif_row(step: dict, idx: int) -> dict:
-    """One ATIF step, normalised; field names are the same in v1.2 through v1.7."""
+    """One ATIF step, normalised; field names are the same in v1.2 through v1.8."""
     return {
         "source_event_id": str(step.get("step_id", idx)),
         "started_at": step.get("timestamp"),
