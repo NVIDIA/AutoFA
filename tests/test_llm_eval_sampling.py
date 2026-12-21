@@ -125,6 +125,33 @@ def test_duplicate_item_ids_are_not_double_counted():
     sample = res.allocate(target_n=100, min_per_stratum=1)
     # A repeated id is scored once, so it must appear once in the sample.
     assert len(sample.item_ids) == len(set(sample.item_ids)) == 10
+    # It must also count once in the frame and population: counting repeats
+    # inflates this stratum's weight against strata without duplicates.
+    assert sample.frame_n == sample.sample_n == 10
+    assert sample.strata["dup|fail"] == {
+        "population": 10.0, "sampled": 10.0, "weight": 1.0,
+    }
+    assert sum(sample.weights.values()) == pytest.approx(10.0)
+    assert sample.is_census()
+
+
+def test_duplicate_item_id_in_another_stratum_is_an_identity_collision():
+    res = StratifiedReservoir(per_stratum_cap=50, seed=5)
+    _fill(res, "a|fail", 10, "x")
+    # Same ids under a different stratum must not silently drop a stratum.
+    with pytest.raises(ValueError, match="two strata"):
+        _fill(res, "b|pass", 10, "x")
+    assert res.frame_n == 10  # raised before any state changed
+
+
+def test_reweight_ignores_duplicate_scored_ids():
+    res = StratifiedReservoir(per_stratum_cap=50, seed=5)
+    _fill(res, "a|fail", 10, "a")
+    sample = res.allocate(target_n=100, min_per_stratum=1)
+    sample.reweight(sample.item_ids * 2)
+    assert sample.sample_n == len(sample.item_ids) == 10
+    assert sample.strata["a|fail"]["sampled"] == 10.0
+    assert sum(sample.weights.values()) == pytest.approx(10.0)
 
 
 def test_reservoir_is_uniform_within_a_stratum():
