@@ -187,32 +187,21 @@ def validate_taxonomy_agentic_max_turns(value: int) -> int:
 
 def validate_detector_field_settings(cfg: Any) -> None:
     """Reject mistyped anti-cheat field settings instead of failing open."""
-    from autofa.core.fields import policy_from_settings
+    from autofa.core.fields import field_settings, policy_from_settings
 
     for name in ("detector_fields", "allow_metadata", "allowed_fields",
                  "extra_allowed_fields", "banned_fields"):
         if getattr(cfg, name) is None:
             raise ValueError(f"{name} must not be null")
-    # Materialise one-shot iterables (e.g. a generator passed in code) back
-    # onto the config, or validation would consume them and every later
-    # policy build would silently see no field names. Mistyped values are
-    # left untouched for policy_from_settings to reject.
-    from collections.abc import Mapping
-
+    # Snapshot the stored lists (re-readable collections only; a one-shot
+    # iterator is rejected rather than consumed, so a failed construction
+    # can never leave a retry with an empty ban list), validate the whole
+    # snapshot, and only then write the fresh lists back. If anything
+    # raises, cfg and the caller's objects are left untouched.
+    values = field_settings(cfg)
+    policy_from_settings(**values)
     for name in ("allowed_fields", "extra_allowed_fields", "banned_fields"):
-        value = getattr(cfg, name)
-        if not isinstance(value, (str, bytes, Mapping)):
-            try:
-                setattr(cfg, name, list(value))
-            except TypeError:
-                pass
-    policy_from_settings(
-        detector_fields=cfg.detector_fields,
-        allow_metadata=cfg.allow_metadata,
-        allowed_fields=cfg.allowed_fields,
-        extra_allowed_fields=cfg.extra_allowed_fields,
-        banned_fields=cfg.banned_fields,
-    )
+        setattr(cfg, name, values[name])
 
 
 @dataclass

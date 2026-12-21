@@ -351,17 +351,83 @@ def test_mistyped_detector_field_settings_are_rejected(project, line):
         config.load_config()
 
 
-def test_config_generator_banned_fields_survive_validation():
-    # Validation must not consume a one-shot iterable and leave later
-    # policy builds with no ban.
+@pytest.mark.parametrize("name", [
+    "allowed_fields", "extra_allowed_fields", "banned_fields",
+])
+def test_config_rejects_one_shot_field_settings(name):
+    # Stored settings are re-read on every policy build, so a one-shot
+    # iterable cannot be stored: consuming it during validation would leave
+    # later builds (or a retry after a failed construction) with no names.
+    # policy_from_settings still accepts any iterable for a one-off build.
+    with pytest.raises(ValueError, match="one-shot"):
+        config.Config(**{name: (field for field in ["judge_text"])})
+
+
+def test_failed_config_leaves_caller_ban_list_intact():
     from autofa.core.fields import get_field_policy
 
-    cfg = config.Config(
-        detector_fields="metadata",
-        banned_fields=(name for name in ["judge_text"]),
-    )
-    assert cfg.banned_fields == ["judge_text"]
+    bans = ["judge_text"]
+    with pytest.raises(ValueError, match="remote_library_mode"):
+        config.Config(
+            detector_fields="metadata",
+            banned_fields=bans,
+            remote_library_mode="bogus",
+        )
+    assert bans == ["judge_text"]
+    cfg = config.Config(detector_fields="metadata", banned_fields=bans)
     assert not get_field_policy(cfg).is_allowed("judge_text")
+    # Stable across repeated policy builds from the stored settings.
+    assert get_field_policy(cfg).banned == get_field_policy(cfg).banned
+
+
+def test_config_stores_snapshot_not_caller_list():
+    from autofa.core.fields import get_field_policy
+
+    bans = ["judge_text"]
+    cfg = config.Config(detector_fields="metadata", banned_fields=bans)
+    bans.append("response_text")
+    assert cfg.banned_fields == ["judge_text"]
+    assert get_field_policy(cfg).is_allowed("response_text")
+
+    cfg = config.Config(banned_fields=("judge_text",), allowed_fields={"custom_text"})
+    assert cfg.banned_fields == ["judge_text"]
+    assert cfg.allowed_fields == ["custom_text"]
+
+
+def test_config_invalid_field_list_writes_nothing_back():
+    bans = ["judge_text", 1]
+    with pytest.raises(ValueError, match="banned_fields"):
+        config.Config(banned_fields=bans)
+    assert bans == ["judge_text", 1]
+
+
+@pytest.mark.parametrize("cfg", [
+    {"detector_fields": "metadata",
+     "banned_fields": (name for name in ["judge_text"])},
+    SimpleNamespace(detector_fields="metadata", allow_metadata=False,
+                    allowed_fields=[], extra_allowed_fields=[],
+                    banned_fields=(name for name in ["judge_text"])),
+])
+def test_get_field_policy_rejects_generator_on_cfg_like(cfg):
+    from autofa.core.fields import get_field_policy
+
+    with pytest.raises(ValueError, match="one-shot"):
+        get_field_policy(cfg)
+
+
+def test_get_field_policy_rejects_generator_assigned_after_construction():
+    from autofa.core.fields import get_field_policy
+
+    cfg = config.Config(detector_fields="metadata")
+    cfg.banned_fields = (name for name in ["judge_text"])
+    with pytest.raises(ValueError, match="one-shot"):
+        get_field_policy(cfg)
+
+
+def test_default_field_lists_not_shared_between_configs():
+    first = config.Config()
+    first.banned_fields.append("judge_text")
+    assert "judge_text" not in config.Config().banned_fields
 
 
 def test_agent_prompt_identifies_actual_config_source(project):
