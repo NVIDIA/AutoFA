@@ -508,7 +508,7 @@ def test_cli_dispatches_explicit_auth_commands(monkeypatch, command):
 
     called = []
     monkeypatch.setattr(cli, "load_dotenv", lambda: None)
-    monkeypatch.setattr(cli, "ensure_default_config", lambda: "/tmp/config.toml")
+    monkeypatch.setattr(cli, "ensure_default_config", lambda **kwargs: "/tmp/config.toml")
     monkeypatch.setattr(cli, "_login", lambda: called.append("login"))
     monkeypatch.setattr(cli, "_logout", lambda: called.append("logout"))
 

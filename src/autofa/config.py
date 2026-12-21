@@ -530,8 +530,16 @@ def config_source_path(path: Path | None = None) -> Path:
     return selected
 
 
-def ensure_default_config(*, require_harness: bool = True, path: Path | None = None) -> Path:
-    """Create project config once, preserving legacy settings without deleting them."""
+def ensure_default_config(*, require_harness: bool = True, path: Path | None = None,
+                          field_policy: bool = True) -> Path:
+    """Create project config once, preserving legacy settings without deleting them.
+
+    ``field_policy=False`` is for serve/login/logout, which never build a
+    detector field policy: a legacy profile rejected only for detector
+    field settings is left in place (not imported, not written) instead of
+    stopping them, so it cannot shadow the legacy file for detector
+    commands. Every other validation still applies.
+    """
     source_path = config_source_path(path)
     explicit_path = path is not None
     path = Path(path).expanduser() if explicit_path else config_path()
@@ -547,13 +555,22 @@ def ensure_default_config(*, require_harness: bool = True, path: Path | None = N
             try:
                 document = tomlkit.parse(content)
                 _migrate_config_document(document)
-                _config_from_data(document.unwrap(), path)
+                cfg = _config_from_data(
+                    document.unwrap(), path, field_policy=field_policy)
             except ValueError as exc:
                 raise ValueError(
                     f"Cannot import legacy settings from {source_path}: {exc}\n"
                     f"No project config was created at {path}. "
                     f"Fix {source_path} and relaunch to inherit the corrected settings."
                 ) from exc
+            if not field_policy:
+                try:
+                    validate_detector_field_settings(cfg)
+                except ValueError:
+                    # Importing would shadow a profile detector commands
+                    # refuse; leave it in place for serve/login/logout to
+                    # read as-is. No copy, no migration of the legacy file.
+                    return source_path
         else:
             from autofa.harness.settings import (
                 detect_default_harness,
@@ -675,21 +692,38 @@ def load_config(*, read_only: bool = False) -> Config:
     settings are layered exactly as config migration would, but inspecting a fresh
     installation does not authenticate a harness or create a profile.
     """
-    path = config_source_path() if read_only else ensure_default_config()
     if read_only:
-        if path.is_file():
-            document = tomlkit.parse(path.read_text(encoding="utf-8"))
-            _migrate_config_document(document)
-        else:
-            document, _ = _config_template()
-        data = document.unwrap()
-    else:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
+        return _read_config_in_place(config_source_path())
+    path = ensure_default_config()
+    with path.open("rb") as f:
+        data = tomllib.load(f)
     return _config_from_data(data, path)
 
 
-def _config_from_data(data: dict[str, Any], path: Path) -> Config:
+def load_service_config() -> Config:
+    """Settings for serve, login and logout, which never build a field policy.
+
+    Validates everything load_config does except detector field settings,
+    which stay as saved, so get_field_policy on the result still refuses
+    mistyped values. Reads the active file in place without importing or
+    migrating it; callers run ensure_default_config(field_policy=False)
+    first, as the CLI does.
+    """
+    return _read_config_in_place(config_source_path(), field_policy=False)
+
+
+def _read_config_in_place(path: Path, *, field_policy: bool = True) -> Config:
+    """Parse and validate the file at path in memory; never write anything."""
+    if path.is_file():
+        document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        _migrate_config_document(document)
+    else:
+        document, _ = _config_template()
+    return _config_from_data(document.unwrap(), path, field_policy=field_policy)
+
+
+def _config_from_data(data: dict[str, Any], path: Path, *,
+                      field_policy: bool = True) -> Config:
     """Build and validate a Config from parsed settings for the file at path.
 
     Shared by load_config and the legacy-import check in
@@ -752,7 +786,8 @@ def _config_from_data(data: dict[str, Any], path: Path) -> Config:
 
     validate_harness_settings(cfg)
     validate_objective_rank(cfg.objective_rank)
-    validate_detector_field_settings(cfg)
+    if field_policy:
+        validate_detector_field_settings(cfg)
     # Keep zero-weight axes and positional weight alignment in the saved config.
     resolve_objective_axes(cfg)
     # File references belong to this config, not whichever directory launches AutoFA.

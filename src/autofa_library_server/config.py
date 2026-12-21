@@ -12,9 +12,10 @@ from autofa.local_service import service_root, service_token
 
 
 def _library_dir() -> Path:
-    from autofa.config import load_config
+    from autofa.config import load_service_config
 
-    return load_config().resolved_library_root()
+    # The library server never builds a detector field policy.
+    return load_service_config().resolved_library_root()
 
 
 def _runs_dir() -> Path:
@@ -24,9 +25,9 @@ def _runs_dir() -> Path:
 
 
 def _data_api_base_url() -> str:
-    from autofa.config import load_config
+    from autofa.config import load_service_config
 
-    return str(getattr(load_config(), "data_api_base_url", "") or "")
+    return str(getattr(load_service_config(), "data_api_base_url", "") or "")
 
 
 @dataclass(frozen=True, slots=True)

@@ -385,6 +385,152 @@ def test_repaired_legacy_config_is_imported_after_refusal(project):
     'allowed_fields = "response_text"',
     'banned_fields = "judge_text"',
 ])
+def test_service_config_reads_detector_invalid_legacy_in_place(project, line):
+    # serve/login/logout never build a field policy, so a legacy profile
+    # rejected only for detector settings is read in place by them: not
+    # imported (the copy would shadow the legacy file for detector
+    # commands) and not written. Detector loads still refuse it.
+    from autofa.core.fields import get_field_policy
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    text = line + '\nlibrary_root = "lib"\n'
+    legacy.write_text(text)
+    assert config.ensure_default_config(
+        require_harness=False, field_policy=False) == legacy
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == text
+    cfg = config.load_service_config()
+    assert cfg.resolved_library_root() == (home / ".autofa/lib").resolve()
+    with pytest.raises(ValueError, match="detector_fields|allow_metadata|_fields"):
+        get_field_policy(cfg)
+    with pytest.raises(ValueError, match="No project config was created"):
+        config.load_config()
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == text
+
+
+def test_cli_serve_starts_with_detector_invalid_legacy(project, monkeypatch):
+    from autofa_library_server import local
+    from autofa_library_server.config import Settings
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('allow_metadata = "false"\nlibrary_root = "lib"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    seen = []
+
+    def fake_serve(**kwargs):
+        settings = Settings()
+        seen.append((kwargs, settings.library_dir, settings.data_api_base_url))
+
+    monkeypatch.setattr(local, "serve", fake_serve)
+    cli.main(["serve", "--port", "9876"])
+    assert seen == [({"port": 9876, "host": "127.0.0.1"},
+                     (home / ".autofa/lib").resolve(), "")]
+    assert not (root / "autofa.toml").exists()
+
+
+@pytest.mark.parametrize("where", ["project", "legacy", "explicit"])
+def test_cli_logout_with_detector_invalid_profile_revokes_and_deletes(
+        project, monkeypatch, where):
+    from autofa.data import remote_library_auth as auth
+
+    root, home = project
+    text = ('allow_metadata = "false"\nremote_library_mode = "cloud"\n'
+            'remote_library_base_url = "https://example.test"\n')
+    if where == "project":
+        (root / "autofa.toml").write_text(text)
+    elif where == "explicit":
+        explicit = root / "custom.toml"
+        explicit.write_text(text)
+        monkeypatch.setenv("AUTOFA_CONFIG", str(explicit))
+    else:
+        legacy = home / ".autofa/config.toml"
+        legacy.parent.mkdir()
+        legacy.write_text(text)
+    events = []
+
+    class Store:
+        def get_token(self, base_url):
+            events.append(("get", base_url))
+            return "autofa_cli_test"
+
+        def delete_token(self, base_url):
+            events.append(("delete", base_url))
+            return True
+
+    class Client:
+        def __init__(self, base_url, **kwargs):
+            events.append(("client", base_url))
+
+        def revoke_cli_token(self):
+            events.append(("revoke",))
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(auth, "KeyringCredentialStore", Store)
+    monkeypatch.setattr(auth, "RemoteLibraryClient", Client)
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    cli.main(["logout"])
+    assert events == [("get", "https://example.test"),
+                      ("client", "https://example.test"),
+                      ("revoke",), ("delete", "https://example.test")]
+    if where == "legacy":
+        assert not (root / "autofa.toml").exists()
+
+
+def test_cli_login_with_detector_invalid_profile(project, monkeypatch, capsys):
+    root, _home = project
+    (root / "autofa.toml").write_text(
+        'allow_metadata = "false"\n'
+        'remote_library_base_url = "http://127.0.0.1:8765"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli.main(["login"])
+    assert "no sign-in is required" in capsys.readouterr().out
+
+
+def test_service_commands_still_reject_other_invalid_settings(
+        project, monkeypatch, capsys):
+    # Only the detector check is scoped out; a setting serve/logout were
+    # already blocked on before this PR still blocks them, with no copy.
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('remote_library_mode = "hybrid"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    with pytest.raises(ValueError, match="No project config was created"):
+        cli.main(["serve"])
+    assert not (root / "autofa.toml").exists()
+    (root / "autofa.toml").write_text('remote_library_mode = "hybrid"\n')
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["logout"])
+    assert excinfo.value.code == 1
+    assert "remote_library_mode" in capsys.readouterr().out
+
+
+def test_cli_serve_still_imports_valid_legacy(project, monkeypatch):
+    from autofa_library_server import local
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    text = 'allow_metadata = false\nbanned_fields = ["judge_text"]\n'
+    legacy.write_text(text)
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(local, "serve", lambda **kwargs: None)
+    cli.main(["serve"])
+    assert text in (root / "autofa.toml").read_text()
+    assert legacy.read_text() == text
+
+
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+])
 def test_mistyped_detector_field_settings_are_rejected(project, line):
     root, _ = project
     (root / "autofa.toml").write_text(line + "\n")
