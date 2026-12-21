@@ -61,9 +61,16 @@ have a five-second timeout and do not verify model access or quotas.
 
 AutoFA uses a project-local `autofa.toml` by default. On the first launch in a
 checkout, existing `~/.autofa/config.toml` settings are copied into it without
-deleting the original. An existing project config always wins; later home-file
-edits are not synchronized into it. Settings autosaves to the active file, and
-the CLI and discovery agent context identify that file's actual path.
+deleting the original, unless they fail validation: then nothing is copied,
+the error names the home file, and fixing it and relaunching imports the
+corrected settings. (`autofa serve`, `login` and `logout` never build a
+detector field policy, so a home file rejected only for detector field
+settings is read in place by those commands and still not copied; a
+relative `library_root` in it then resolves against the home directory
+until the file is fixed and imported.) An existing
+project config always wins; later home-file edits are not
+synchronized into it. Settings autosaves to the active file, and the CLI and
+discovery agent context identify that file's actual path.
 
 Consequently, downloading a fresh checkout does not necessarily select fresh defaults.
 For current defaults, use a new, nonexistent profile path through `AUTOFA_CONFIG` before
@@ -202,6 +209,8 @@ remote_library_token_env = "AUTOFA_LIBRARY_TOKEN"
 # content  = only prompt / CoT / answer text (DEFAULT)
 # metadata = allow judge_text / scoring JSON (labels still banned)
 # custom   = use allowed_fields below
+# Mistyped values (quoted booleans, bare-string field lists, unknown modes)
+# are rejected instead of silently widening what detectors may read.
 detector_fields = "content"
 allow_metadata = false
 # allowed_fields = ["prompt_text", "response_text", "chain_of_thought"]

@@ -435,6 +435,132 @@ def verification_illusion_marathon(item, llm_client=None):
     assert run_detector(good, item, policy=pol) is False
 
 
+@pytest.mark.parametrize(("kwargs", "match"), [
+    ({"allow_metadata": "false"}, "allow_metadata must be a boolean"),
+    ({"allow_metadata": 0}, "allow_metadata must be a boolean"),
+    ({"detector_fields": "metdata"}, "detector_fields must be content"),
+    ({"detector_fields": ""}, "detector_fields must be content"),
+    ({"detector_fields": "custom", "allowed_fields": "response_text"},
+     "allowed_fields must be a list"),
+    ({"extra_allowed_fields": "scratchpad"}, "extra_allowed_fields must be a list"),
+    ({"banned_fields": "judge_text"}, "banned_fields must be a list"),
+    ({"banned_fields": {"judge_text": True}}, "banned_fields must be a list"),
+    ({"banned_fields": ["judge_text", 1]}, "banned_fields must be a list of field names"),
+    ({"banned_fields": [True]}, "banned_fields must be a list of field names; item 0 is bool"),
+    ({"banned_fields": [b"judge_text"]}, "item 0 is bytes"),
+    ({"banned_fields": [["judge_text"]]}, "item 0 is list"),
+    ({"banned_fields": ["judge_text", None]}, "item 1 is NoneType"),
+])
+def test_field_policy_rejects_mistyped_settings(kwargs, match):
+    # A quoted TOML boolean must not turn the anti-cheat policy fail-open, and
+    # a bare string must not be read as a list of one-character field names.
+    with pytest.raises(ValueError, match=match):
+        policy_from_settings(**kwargs)
+
+
+def test_field_policy_preserves_exact_field_names():
+    # Dataset keys can carry leading/trailing whitespace, and the sandbox
+    # matches names exactly. Trimming a configured ban would move it to a
+    # different key and let the banned field through in metadata mode.
+    pol = policy_from_settings(
+        detector_fields="metadata", banned_fields=[" judge_text "]
+    )
+    assert not pol.is_allowed(" judge_text ")
+
+    custom = policy_from_settings(
+        detector_fields="custom", allowed_fields=[" custom_text "]
+    )
+    assert custom.is_allowed(" custom_text ")
+    assert not custom.is_allowed("custom_text")
+
+    # A whitespace-only name is still an exact dataset key: an operator who
+    # banned it must keep that ban, not be refused at load time.
+    spaced = policy_from_settings(detector_fields="metadata", banned_fields=["   "])
+    assert not spaced.is_allowed("   ")
+    assert spaced.is_allowed("  ")
+
+    # Same for the empty name, which the base also banned exactly.
+    empty = policy_from_settings(detector_fields="metadata", banned_fields=[""])
+    assert not empty.is_allowed("")
+
+
+def test_field_policy_accepts_any_iterable_of_names():
+    # The builder advertises Iterable[str], so generators and other
+    # iterables must work, not just list/tuple/set.
+    pol = policy_from_settings(
+        detector_fields="metadata",
+        banned_fields=(name for name in ["judge_text", "   "]),
+    )
+    assert not pol.is_allowed("judge_text")
+    assert not pol.is_allowed("   ")
+
+    custom = policy_from_settings(
+        detector_fields="custom",
+        allowed_fields=iter(["custom_text"]),
+        extra_allowed_fields=map(str, ["extra_text"]),
+    )
+    assert custom.is_allowed("custom_text")
+    assert custom.is_allowed("extra_text")
+
+
+def test_field_policy_propagates_iterator_error_after_valid_names():
+    # An error raised by the caller's iterator partway through must not be
+    # swallowed into a policy built from the names read so far (or none).
+    def names():
+        yield "judge_text"
+        raise TypeError("boom")
+
+    with pytest.raises(TypeError, match="boom"):
+        policy_from_settings(detector_fields="metadata", banned_fields=names())
+
+
+@pytest.mark.parametrize("pair", [
+    ("allowed_fields", "banned_fields"),
+    ("extra_allowed_fields", "banned_fields"),
+    ("allowed_fields", "extra_allowed_fields"),
+])
+def test_field_policy_rejects_one_iterator_shared_by_two_settings(pair):
+    # One one-shot iterator cannot supply two settings: whichever read ran
+    # second would silently see no names, which can drop an explicit ban.
+    shared = iter(["judge_text"])
+    with pytest.raises(ValueError, match="must not share one iterator"):
+        policy_from_settings(detector_fields="custom", **{pair[0]: shared, pair[1]: shared})
+
+
+def test_field_policy_reads_bans_before_allow_lists():
+    # Even when shared state slips past the identity check (a wrapper around
+    # the ban iterator), the ban side reads first so the ban survives.
+    names = iter(["judge_text"])
+    pol = policy_from_settings(
+        detector_fields="custom",
+        allowed_fields=map(str, names),
+        banned_fields=names,
+    )
+    assert not pol.is_allowed("judge_text")
+
+
+def test_field_policy_shared_reiterable_list_is_banned():
+    shared = ["custom_text"]
+    pol = policy_from_settings(
+        detector_fields="custom", allowed_fields=shared, banned_fields=shared
+    )
+    assert not pol.is_allowed("custom_text")
+
+
+def test_field_policy_empty_name_dropped_on_allow_side_kept_on_ban_side():
+    # Base dropped "" from allow lists (a placeholder, not a column), so a
+    # custom list of only "" still falls back to the default content fields.
+    custom = policy_from_settings(detector_fields="custom", allowed_fields=[""])
+    assert not custom.is_allowed("")
+    assert custom.is_allowed("response_text")
+
+    content = policy_from_settings(allowed_fields=[""], extra_allowed_fields=[""])
+    assert not content.is_allowed("")
+
+    banned = policy_from_settings(detector_fields="metadata", banned_fields=[""])
+    assert not banned.is_allowed("")
+
+
 @pytest.mark.parametrize("compiled", [False, True], ids=["module", "compiled"])
 @pytest.mark.parametrize("name", [
     "findall", "finditer", "fullmatch", "match", "search", "split", "sub", "subn",

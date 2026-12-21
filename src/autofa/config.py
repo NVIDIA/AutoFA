@@ -185,6 +185,25 @@ def validate_taxonomy_agentic_max_turns(value: int) -> int:
     return value
 
 
+def validate_detector_field_settings(cfg: Any) -> None:
+    """Reject mistyped anti-cheat field settings instead of failing open."""
+    from autofa.core.fields import field_settings, policy_from_settings
+
+    for name in ("detector_fields", "allow_metadata", "allowed_fields",
+                 "extra_allowed_fields", "banned_fields"):
+        if getattr(cfg, name) is None:
+            raise ValueError(f"{name} must not be null")
+    # Snapshot the stored lists (re-readable collections only; a one-shot
+    # iterator is rejected rather than consumed, so a failed construction
+    # can never leave a retry with an empty ban list), validate the whole
+    # snapshot, and only then write the fresh lists back. If anything
+    # raises, cfg and the caller's objects are left untouched.
+    values = field_settings(cfg)
+    policy_from_settings(**values)
+    for name in ("allowed_fields", "extra_allowed_fields", "banned_fields"):
+        setattr(cfg, name, values[name])
+
+
 @dataclass
 class Config:
     harness: str = default_field("harness")
@@ -342,6 +361,7 @@ class Config:
         validate_discovery_stall_rounds(self.discovery_stall_rounds)
         validate_behavior_strictness(self.behavior_strictness)
         validate_objective_rank(self.objective_rank)
+        validate_detector_field_settings(self)
         from autofa.session.classifier_profiles import validate_profile_config
 
         validate_profile_config(self)
@@ -510,16 +530,47 @@ def config_source_path(path: Path | None = None) -> Path:
     return selected
 
 
-def ensure_default_config(*, require_harness: bool = True, path: Path | None = None) -> Path:
-    """Create project config once, preserving legacy settings without deleting them."""
+def ensure_default_config(*, require_harness: bool = True, path: Path | None = None,
+                          field_policy: bool = True) -> Path:
+    """Create project config once, preserving legacy settings without deleting them.
+
+    ``field_policy=False`` is for serve/login/logout, which never build a
+    detector field policy: a legacy profile rejected only for detector
+    field settings is left in place (not imported, not written) instead of
+    stopping them, so it cannot shadow the legacy file for detector
+    commands. Every other validation still applies.
+    """
     source_path = config_source_path(path)
     explicit_path = path is not None
     path = Path(path).expanduser() if explicit_path else config_path()
     if not path.exists():
         if source_path != path and source_path.is_file():
             content = source_path.read_text(encoding="utf-8")
-            # Reject an invalid legacy config before creating the project copy.
+            # Reject an invalid legacy config before creating the project copy:
+            # once the copy exists it shadows the legacy file, so a config
+            # load_config would refuse must never take ownership. Validate the
+            # same migrated data load_config would read, then copy the
+            # original text (comments and unknown keys included) verbatim.
             tomllib.loads(content)
+            try:
+                document = tomlkit.parse(content)
+                _migrate_config_document(document)
+                cfg = _config_from_data(
+                    document.unwrap(), path, field_policy=field_policy)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Cannot import legacy settings from {source_path}: {exc}\n"
+                    f"No project config was created at {path}. "
+                    f"Fix {source_path} and relaunch to inherit the corrected settings."
+                ) from exc
+            if not field_policy:
+                try:
+                    validate_detector_field_settings(cfg)
+                except ValueError:
+                    # Importing would shadow a profile detector commands
+                    # refuse; leave it in place for serve/login/logout to
+                    # read as-is. No copy, no migration of the legacy file.
+                    return source_path
         else:
             from autofa.harness.settings import (
                 detect_default_harness,
@@ -641,18 +692,45 @@ def load_config(*, read_only: bool = False) -> Config:
     settings are layered exactly as config migration would, but inspecting a fresh
     installation does not authenticate a harness or create a profile.
     """
-    path = config_source_path() if read_only else ensure_default_config()
-    cfg = default_config()
     if read_only:
-        if path.is_file():
-            document = tomlkit.parse(path.read_text(encoding="utf-8"))
-            _migrate_config_document(document)
-        else:
-            document, _ = _config_template()
-        data = document.unwrap()
+        return _read_config_in_place(config_source_path())
+    path = ensure_default_config()
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    return _config_from_data(data, path)
+
+
+def load_service_config() -> Config:
+    """Settings for serve, login and logout, which never build a field policy.
+
+    Validates everything load_config does except detector field settings,
+    which stay as saved, so get_field_policy on the result still refuses
+    mistyped values. Reads the active file in place without importing or
+    migrating it; callers run ensure_default_config(field_policy=False)
+    first, as the CLI does.
+    """
+    return _read_config_in_place(config_source_path(), field_policy=False)
+
+
+def _read_config_in_place(path: Path, *, field_policy: bool = True) -> Config:
+    """Parse and validate the file at path in memory; never write anything."""
+    if path.is_file():
+        document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        _migrate_config_document(document)
     else:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
+        document, _ = _config_template()
+    return _config_from_data(document.unwrap(), path, field_policy=field_policy)
+
+
+def _config_from_data(data: dict[str, Any], path: Path, *,
+                      field_policy: bool = True) -> Config:
+    """Build and validate a Config from parsed settings for the file at path.
+
+    Shared by load_config and the legacy-import check in
+    ensure_default_config, so a legacy profile is only copied once the exact
+    validation that will read the copy has accepted it.
+    """
+    cfg = default_config()
     for key, value in data.items():
         if not hasattr(cfg, key):
             continue
@@ -708,6 +786,8 @@ def load_config(*, read_only: bool = False) -> Config:
 
     validate_harness_settings(cfg)
     validate_objective_rank(cfg.objective_rank)
+    if field_policy:
+        validate_detector_field_settings(cfg)
     # Keep zero-weight axes and positional weight alignment in the saved config.
     resolve_objective_axes(cfg)
     # File references belong to this config, not whichever directory launches AutoFA.
