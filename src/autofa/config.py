@@ -538,8 +538,22 @@ def ensure_default_config(*, require_harness: bool = True, path: Path | None = N
     if not path.exists():
         if source_path != path and source_path.is_file():
             content = source_path.read_text(encoding="utf-8")
-            # Reject an invalid legacy config before creating the project copy.
+            # Reject an invalid legacy config before creating the project copy:
+            # once the copy exists it shadows the legacy file, so a config
+            # load_config would refuse must never take ownership. Validate the
+            # same migrated data load_config would read, then copy the
+            # original text (comments and unknown keys included) verbatim.
             tomllib.loads(content)
+            try:
+                document = tomlkit.parse(content)
+                _migrate_config_document(document)
+                _config_from_data(document.unwrap(), path)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Cannot import legacy settings from {source_path}: {exc}\n"
+                    f"No project config was created at {path}. "
+                    f"Fix {source_path} and relaunch to inherit the corrected settings."
+                ) from exc
         else:
             from autofa.harness.settings import (
                 detect_default_harness,
@@ -662,7 +676,6 @@ def load_config(*, read_only: bool = False) -> Config:
     installation does not authenticate a harness or create a profile.
     """
     path = config_source_path() if read_only else ensure_default_config()
-    cfg = default_config()
     if read_only:
         if path.is_file():
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
@@ -673,6 +686,17 @@ def load_config(*, read_only: bool = False) -> Config:
     else:
         with path.open("rb") as f:
             data = tomllib.load(f)
+    return _config_from_data(data, path)
+
+
+def _config_from_data(data: dict[str, Any], path: Path) -> Config:
+    """Build and validate a Config from parsed settings for the file at path.
+
+    Shared by load_config and the legacy-import check in
+    ensure_default_config, so a legacy profile is only copied once the exact
+    validation that will read the copy has accepted it.
+    """
+    cfg = default_config()
     for key, value in data.items():
         if not hasattr(cfg, key):
             continue

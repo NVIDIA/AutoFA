@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import tomllib
 from contextlib import nullcontext
 from dataclasses import asdict, fields, replace
@@ -336,6 +337,46 @@ def test_invalid_legacy_config_is_not_copied_or_silently_replaced(project):
         config.load_config()
     assert not (root / "autofa.toml").exists()
     assert legacy.read_text() == 'analysis_focus = "unterminated'
+
+
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+    '[[banned_fields]]\nname = "judge_text"',
+    'remote_library_mode = "hybrid"',
+])
+def test_semantically_invalid_legacy_config_is_not_copied(project, line):
+    # A legacy profile that parses but fails validation must not be copied:
+    # the project copy would shadow the original, so repairing the legacy
+    # file alone could no longer recover the checkout.
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text(line + "\n")
+    with pytest.raises(ValueError, match=re.escape(str(legacy))) as excinfo:
+        config.load_config()
+    assert "No project config was created" in str(excinfo.value)
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == line + "\n"
+
+
+def test_repaired_legacy_config_is_imported_after_refusal(project):
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('allow_metadata = "false"\n')
+    with pytest.raises(ValueError, match="allow_metadata"):
+        config.load_config()
+    assert not (root / "autofa.toml").exists()
+    repaired = 'allow_metadata = false\nbanned_fields = ["judge_text", " judge_text", " "]\n'
+    legacy.write_text(repaired)
+    cfg = config.load_config()
+    assert cfg.allow_metadata is False
+    assert cfg.banned_fields == ["judge_text", " judge_text", " "]
+    assert repaired in (root / "autofa.toml").read_text()
+    assert legacy.read_text() == repaired
 
 
 @pytest.mark.parametrize("line", [
