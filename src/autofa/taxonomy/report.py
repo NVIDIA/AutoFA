@@ -283,11 +283,12 @@ def _taxonomy_terms(path: Path | None) -> list[dict[str, Any]]:
         def walk(node: dict[str, Any], parents: list[str]) -> None:
             children = [child for child in node.get("children") or [] if isinstance(child, dict)]
             labels = [*parents, str(node.get("label") or node.get("id") or "")]
-            if not children and node.get("code"):
-                label = str(node.get("label") or node["code"])
+            code = str(node.get("code") or node.get("id") or "")
+            if not children and code:
+                label = str(node.get("label") or code)
                 terms.append(
                     {
-                        "code": str(node["code"]),
+                        "code": code,
                         "label": label,
                         "display_label": label.split(" · ")[-1],
                         "definition": re.sub(
@@ -943,7 +944,9 @@ def _compact_record(row: dict[str, Any]) -> dict[str, Any]:
             if row.get("selected_code") == NO_SUPPORTED_CODE or evidence_support == "insufficient"
             else "accept"
         ),
-        "selected_code": row.get("selected_code"),
+        # The page groups, filters and compares judges by this field alone, so a leaf without a
+        # code carries its ID here.
+        "selected_code": _selection_identity(row) or None,
         "selected_leaf_id": row.get("selected_leaf_id"),
         "display_mode": selected_label.split(" · ")[-1],
         "main_category": selected_path[1]
@@ -1477,7 +1480,7 @@ const hideTip=()=>TIP.classList.remove('show');
 ['mouseout','focusout'].forEach(type=>document.addEventListener(type,e=>{const el=e.target.closest('[data-tip]');if(el&&!el.contains(e.relatedTarget))hideTip()}));
 window.addEventListener('scroll',hideTip,true);
 const RESERVED=['no_supported_failure','judges_disagree'];
-const shownCode=code=>D.constants.display_codes[code]||code;
+const shownCode=code=>Object.hasOwn(D.constants.display_codes,code)?D.constants.display_codes[code]:code;
 const topModes=counts=>{const sorted=Object.entries(counts).filter(([code])=>!RESERVED.includes(code)).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])),shown=sorted.slice(0,TOP_N),other=sorted.slice(TOP_N).reduce((n,x)=>n+x[1],0);RESERVED.forEach(code=>{if(counts[code])shown.push([code,counts[code]])});if(other)shown.push([OTHER,other]);return shown};
 const opts=(values,label)=>`<option value="all">All ${label}</option>`+[...new Set(values)].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
 const ALL_JUDGMENTS=D.rollouts.flatMap(c=>c.judgments);
@@ -1541,7 +1544,7 @@ function renderModeGroups(rows,labels){
   const groups={};rows.forEach(c=>(groups[String(c[GROUP_BY]||'unknown')]||=[]).push(c));
   document.getElementById('mode-group-caption').textContent=`Failure modes selected by ${selectedJudgeName()}. Percentages use classified failed rollouts in each group.`;
   document.getElementById('composition-chart').innerHTML=rows.length?`<div class="groups${GROUP_BY==='fault_side'?' fault-groups':''}">${Object.entries(groups).sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0])).map(([key,items])=>{
-    const counts={};items.forEach(c=>counts[c.selected_code]=(counts[c.selected_code]||0)+1);
+    const counts=Object.create(null);items.forEach(c=>counts[c.selected_code]=(counts[c.selected_code]||0)+1);
     return `<section class="group"><h3>${esc(key)}</h3><p class="sub">${items.length} rollouts · ${Object.keys(counts).length} modes</p>${topModes(counts).map(([code,n])=>`<div class="bar-row"><div class="bar-label">${code===OTHER?esc(modeName(code,labels)):`<button class="mode-jump" data-mode="${esc(code)}">${esc(modeName(code,labels))}</button><br/><button class="term-link" data-term="${esc(code)}">${esc(shownCode(code))}</button>`}</div><div class="bar-track"><div class="bar-fill" style="width:${100*n/items.length}%;background:${color(code)}"></div></div><div class="bar-value">${n} · ${pct(n,items.length)}</div></div>`).join('')}</section>`;
   }).join('')}</div>`:'<p>No matching rollouts.</p>';
 }
@@ -1552,14 +1555,14 @@ function renderBenchmarkOutcomes(){
   node.innerHTML=`<div class="outcome-grid">${cells.map(c=>`<article class="outcome"><h3>${c.run_viewer_url?`<a class="source" href="${esc(c.run_viewer_url)}">${esc(c.benchmark)} ↗</a>`:esc(c.benchmark)}</h3><div class="outcome-line"><b>${pct(c.population_positive,c.population_scored)}</b> accuracy · <b>${c.population_failures?.toLocaleString()??'—'} / ${c.population_scored?.toLocaleString()??'—'}</b> failed</div></article>`).join('')}</div>`;
 }
 function renderCharts(rows){
-  const counts={},labels={};rows.forEach(c=>{counts[c.selected_code]=(counts[c.selected_code]||0)+1;labels[c.selected_code]=c.display_mode});
+  const counts=Object.create(null),labels={};rows.forEach(c=>{counts[c.selected_code]=(counts[c.selected_code]||0)+1;labels[c.selected_code]=c.display_mode});
   const aggregate=topModes(counts),benchmarks=new Set(rows.map(c=>c.benchmark)).size;
   document.getElementById('aggregate-caption').textContent=`Top 10 failure modes selected by ${selectedJudgeName()} among ${rows.length} classified failed rollouts from ${benchmarks} benchmark${benchmarks===1?'':'s'}.`;
   document.getElementById('aggregate-chart').innerHTML=rows.length?`<div class="stack">${aggregate.map(([code,n])=>`<span style="width:${100*n/rows.length}%;background:${color(code)}" role="img" aria-label="${esc(modeName(code,labels))}: ${n}, ${pct(n,rows.length)}"></span>`).join('')}</div><div class="legend">${aggregate.map(([code,n])=>`<span><i class="swatch" style="background:${color(code)}"></i>${esc(modeName(code,labels))} · ${pct(n,rows.length)}</span>`).join('')}</div>`:'<p>No matching rollouts.</p>';
   renderModeGroups(rows,labels);
 }
 function diverseExamples(items,limit=2){const groups={};items.forEach(c=>(groups[c.benchmark]||=[]).push(c));const ordered=Object.keys(groups).sort((a,b)=>a.localeCompare(b)),sample=[];while(sample.length<limit&&ordered.some(key=>groups[key].length)){for(const key of ordered){if(groups[key].length&&sample.length<limit)sample.push(groups[key].shift())}}return sample}
-function renderOverview(){const filteredRows=filtered(),rows=filteredRows.filter(c=>c.selected_code!=='judges_disagree'),excluded=filteredRows.length-rows.length,by={};rows.forEach(c=>(by[c.selected_code]||=[]).push(c));renderCharts(rows);if(excluded)document.getElementById('aggregate-caption').textContent+=` ${excluded} unresolved judge disagreement${excluded===1?' was':'s were'} excluded.`;document.getElementById('mode-cards').innerHTML=Object.entries(by).sort((a,b)=>b[1].length-a[1].length).map(([code,items])=>{return `<article class="card" style="border-left:4px solid ${color(code)}"><div class="card-head"><div><div class="eyebrow">Failure mode</div><h2>${esc(items[0].display_mode)}</h2><button class="term-link" data-term="${esc(code)}">${esc(shownCode(code))}</button></div><div class="count"><b>${items.length}</b><span>${pct(items.length,rows.length)}</span></div></div>${code==='no_supported_failure'?`<p>${esc(D.constants.no_supported_routing)}</p>`:''}${diverseExamples(items).map(c=>`<button class="example" data-id="${esc(c.report_key)}"><span class="sub">${esc(c.benchmark)} · ${esc(c.task_id)}:${c.repeat}</span>${esc(trunc(lead(c)?.critical_event?.failure||lead(c)?.observed_system_failure||picks(c).join(' · '),220))}</button>`).join('')}<button class="btn jump" data-mode="${esc(code)}">View rollouts →</button></article>`}).join('')||'<p>No matching resolved failure modes.</p>'}
+function renderOverview(){const filteredRows=filtered(),rows=filteredRows.filter(c=>c.selected_code!=='judges_disagree'),excluded=filteredRows.length-rows.length,by=Object.create(null);rows.forEach(c=>(by[c.selected_code]||=[]).push(c));renderCharts(rows);if(excluded)document.getElementById('aggregate-caption').textContent+=` ${excluded} unresolved judge disagreement${excluded===1?' was':'s were'} excluded.`;document.getElementById('mode-cards').innerHTML=Object.entries(by).sort((a,b)=>b[1].length-a[1].length).map(([code,items])=>{return `<article class="card" style="border-left:4px solid ${color(code)}"><div class="card-head"><div><div class="eyebrow">Failure mode</div><h2>${esc(items[0].display_mode)}</h2><button class="term-link" data-term="${esc(code)}">${esc(shownCode(code))}</button></div><div class="count"><b>${items.length}</b><span>${pct(items.length,rows.length)}</span></div></div>${code==='no_supported_failure'?`<p>${esc(D.constants.no_supported_routing)}</p>`:''}${diverseExamples(items).map(c=>`<button class="example" data-id="${esc(c.report_key)}"><span class="sub">${esc(c.benchmark)} · ${esc(c.task_id)}:${c.repeat}</span>${esc(trunc(lead(c)?.critical_event?.failure||lead(c)?.observed_system_failure||picks(c).join(' · '),220))}</button>`).join('')}<button class="btn jump" data-mode="${esc(code)}">View rollouts →</button></article>`}).join('')||'<p>No matching resolved failure modes.</p>'}
 function sortRows(rows){const counts={};rows.forEach(c=>counts[c.benchmark]=(counts[c.benchmark]||0)+1);const rank=Object.fromEntries(Object.entries(counts).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([benchmark],index)=>[benchmark,index])),byBenchmark=(a,b)=>rank[a.benchmark]-rank[b.benchmark]||String(a.task_id).localeCompare(String(b.task_id))||a.repeat-b.repeat,cmp={benchmark:byBenchmark,mode:(a,b)=>String(a.display_mode).localeCompare(String(b.display_mode)),review:(a,b)=>(a.decision==='review'?0:1)-(b.decision==='review'?0:1),support:(a,b)=>supportRank(a)-supportRank(b)}[SORT];return [...rows].sort((a,b)=>cmp(a,b)||byBenchmark(a,b))}
 const SUPPORT_ORDER={insufficient:0,partial:1,complete:2},supportRank=c=>SUPPORT_ORDER[c.evidence_support]??3;
 function renderCases(){const rows=sortRows(filtered(true)),pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));PAGE=Math.min(PAGE,pages-1);const start=PAGE*PAGE_SIZE,page=rows.slice(start,start+PAGE_SIZE),summary=rows.length?`${rows.length} matching results · showing ${start+1}–${start+page.length}`:'No matching results';document.getElementById('case-count').textContent=summary;document.getElementById('case-rows').innerHTML=page.map(c=>`<tr class="click" data-id="${esc(c.report_key)}"><td><b>${esc(c.benchmark)}</b><br/>${c.viewer_url?`<a class="source mono" href="${esc(c.viewer_url)}">${esc(c.task_id)}:${c.repeat} ↗</a>`:`<span class="sub">${esc(c.task_id)}:${c.repeat}</span>`}</td><td>${esc(c.display_mode)}<br/><button class="term-link" data-term="${esc(c.selected_code)}">${esc(shownCode(c.selected_code))}</button></td><td>${localized(c)}<br/><span class="sub">${esc(LOCALIZATION_LABELS[c.localization_status]||c.localization_status)}</span></td><td>${esc(c.evidence_support)}</td><td>${statusCell(c)}</td></tr>`).join('');document.getElementById('case-pager').innerHTML=pages>1?`<button class="btn" data-page="-1" ${PAGE===0?'disabled':''}>Previous</button><span>Page ${PAGE+1} of ${pages}</span><button class="btn" data-page="1" ${PAGE===pages-1?'disabled':''}>Next</button>`:''}
@@ -1570,7 +1573,7 @@ function inspect(id,index){
   const r=D.rollouts.find(x=>x.report_key===id);if(!r)return;
   const own=S.judge===CONSENSUS?-1:r.judgments.findIndex(j=>j.judge_name===S.judge),idx=index??(own>=0?own:r.representative??0),c=r.judgments[idx],view=own>=0?judgeView(r,r.judgments[own]):r;
   const switcher=r.judgments.length>1?`<div class="eyebrow">Judges</div><div class="judge-tabs">${r.judgments.map((j,i)=>`<button class="tab${i===idx?' active':''}" data-judge-idx="${i}" data-rollout="${esc(id)}">${esc(j.judge_name)} · ${esc(j.display_mode)}</button>`).join('')}</div>`:'';
-  const firstPass=c.reflection&&c.reflection!=='confirmed'?`<details><summary>First pass · ${esc(c.reflection)}</summary><div class="block"><b>${esc(shownCode(c.first_pass?.selected_code))}</b>\n\n${esc(c.first_pass?.rationale)}</div></details>`:'';
+  const firstPass=c.reflection&&c.reflection!=='confirmed'?`<details><summary>First pass · ${esc(c.reflection)}</summary><div class="block"><b>${esc(shownCode(c.first_pass?.selected_code||c.first_pass?.selected_leaf_id))}</b>\n\n${esc(c.first_pass?.rationale)}</div></details>`:'';
   document.getElementById('ins-title').textContent=`${r.benchmark} · ${r.task_id}:${r.repeat}`;
   document.getElementById('ins-main').innerHTML=`${switcher}<div class="eyebrow">Observed system failure</div><div class="block">${esc(c.observed_system_failure)}</div><div class="eyebrow">Localized failure <button class="term-link" data-term="earliest_unrecovered_event">info</button></div><div class="block"><b>${criticalRef(c)}</b> · ${esc(c.critical_event?.failure)}\n\nWhy earliest unrecovered: ${esc(c.critical_event?.why_earliest_unrecovered)}</div><div class="eyebrow">Judge rationale</div><div class="block">${esc(c.judge_rationale||'No judge rationale was persisted.')}</div>${firstPass}<div class="eyebrow">Causal chain · chronological display</div><ol class="chain">${(c.causal_chain_display||c.causal_chain||[]).map(x=>`<li>${sourceRef(x)} ${esc(x.claim)}<br/><span class="sub">${esc(x.evidence)}</span></li>`).join('')}</ol>`;
   document.getElementById('ins-side').innerHTML=`<div class="stats"><div class="stat"><span>Recommendation ${info(D.constants.review_status,'Recommendation')}</span>${statusCell(view)}</div><div class="stat"><span>Evidence support ${info(D.constants.evidence_support,'Evidence support')}</span><b>${esc(c.evidence_support)}</b></div><div class="stat"><span>Localization</span><b>${esc(LOCALIZATION_LABELS[c.localization_status]||c.localization_status)}</b></div></div><p><b>Failure mode</b><br/>${esc(c.display_mode)}<br/><button class="term-link" data-term="${esc(c.selected_code)}">${esc(shownCode(c.selected_code))}</button></p><p><b>Fault side</b><br/>${esc(c.fault_side)}</p><p><b>Agent</b><br/>${esc(c.agent_name)}<br/><code>${esc(c.agent_ref)}</code></p><p><b>Run</b><br/><span class="mono">${esc(r.run_id)}</span></p>${c.viewer_url?`<p><a class="source" href="${esc(c.viewer_url)}">Open rollout ↗</a></p>`:''}`;
