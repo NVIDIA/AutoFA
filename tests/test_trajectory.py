@@ -571,6 +571,71 @@ def test_contrastive_stats_planted_tool():
     assert names["evil_tool"]["lift"] >= 1.0
 
 
+def _send_invoice_run(result, *, results_wrapper):
+    """A run that looks up an account, sends an invoice and always claims success."""
+    def observation(call_id, content):
+        if results_wrapper:
+            return {"results": [{"source_call_id": call_id, "content": content}]}
+        return content
+
+    lookup = json.dumps({"error": None, "errors": [], "status": "found"})
+    return json.dumps({"schema_version": "ATIF-v1.6", "agent": {"name": "billing"}, "steps": [
+        {"step_id": 1, "source": "agent", "message": "Looking up the account",
+         "tool_calls": [{"tool_call_id": "a", "function_name": "lookup", "arguments": {}}],
+         "observation": observation("a", lookup)},
+        {"step_id": 2, "source": "agent", "message": "Sending the invoice",
+         "tool_calls": [{"tool_call_id": "b", "function_name": "send", "arguments": {}}],
+         "observation": observation("b", result)},
+        {"step_id": 3, "source": "agent", "message": "The invoice was sent."},
+    ]})
+
+
+def _invoice_error_signatures(failed, passed, *, results_wrapper=False):
+    items = [{"response_text": _send_invoice_run(result, results_wrapper=results_wrapper),
+              "is_correct": is_correct}
+             for result, is_correct, n in ((failed, False, 2), (passed, True, 3))
+             for _ in range(n)]
+    return contrastive_corpus_stats(items)["error_signatures"]
+
+
+@pytest.mark.parametrize("results_wrapper", [False, True])
+@pytest.mark.parametrize("encode", [
+    lambda text: text,
+    lambda text: json.dumps({"ok": text == "Invoice queued", "message": text}),
+    lambda text: json.dumps([{"type": "text", "text": text}]),
+], ids=["text", "json", "blocks"])
+def test_error_signatures_do_not_depend_on_the_tool_result_format(encode, results_wrapper):
+    # 2 of 5 runs fail, all with this error: P(fail | error) / P(fail) = 1 / (2/5) = 2.5.
+    # The error line is the signature; the lookup's empty error fields report nothing.
+    assert _invoice_error_signatures(
+        encode("Error: mailbox unavailable\nInvoice not sent"), encode("Invoice queued"),
+        results_wrapper=results_wrapper,
+    ) == [{"signature": "Error: mailbox unavailable", "n_fail": 2, "n_pass": 0, "lift": 2.5}]
+
+
+@pytest.mark.parametrize("result, signature", [
+    ({"error": "mailbox unavailable"}, "error: mailbox unavailable"),
+    ({"error": {"code": None, "message": "mailbox unavailable"}},
+     "error.message: mailbox unavailable"),
+    ({"error": "Error: mailbox unavailable"}, "Error: mailbox unavailable"),
+])
+@pytest.mark.parametrize("results_wrapper", [False, True])
+def test_error_signatures_read_named_error_fields(result, signature, results_wrapper):
+    assert _invoice_error_signatures(
+        json.dumps(result), json.dumps({"error": None, "message": "Invoice queued"}),
+        results_wrapper=results_wrapper,
+    ) == [{"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
+
+
+@pytest.mark.parametrize("output, signature", [
+    ("exit code: {}", "exit code: N"),
+    ("Process finished, exit code {}\nbye", "exit code N"),
+])
+def test_error_signatures_exclude_a_zero_exit_code(output, signature):
+    assert _invoice_error_signatures(output.format(10), output.format(0)) == [
+        {"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
+
+
 def test_diversity_infers_trace_strategy_and_surfaces():
     source = '''
 def detect(item, llm_client=None):
