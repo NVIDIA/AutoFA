@@ -627,6 +627,17 @@ def test_error_signatures_read_named_error_fields(result, signature, results_wra
     ) == [{"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
 
 
+def test_error_signatures_ignore_the_routing_fields_of_a_result():
+    run = json.dumps({"schema_version": "ATIF-v1.6", "agent": {"name": "billing"}, "steps": [
+        {"step_id": 1, "source": "agent", "message": "Sending the invoice",
+         "observation": {"results": [{
+             "source_call_id": "call-error-handler-1", "content": "Invoice queued",
+             "subagent_trajectory_ref": [{"trajectory_path": "runs/error-handler.json"}]}]}},
+    ]})
+    items = [{"response_text": run, "is_correct": is_correct} for is_correct in (False, True)]
+    assert contrastive_corpus_stats(items)["error_signatures"] == []
+
+
 @pytest.mark.parametrize("output, signature", [
     ("exit code: {}", "exit code: N"),
     ("Process finished, exit code {}\nbye", "exit code N"),

@@ -35,6 +35,10 @@ def _normalize_error(s: str) -> str:
     return out[:160]
 
 
+# ATIF fields that say where a result belongs, not what the tool returned.
+_ROUTING_FIELDS = {"source_call_id", "subagent_trajectory_ref"}
+
+
 def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
     """Yield the texts of a tool result to scan for errors, decoded JSON included.
 
@@ -46,6 +50,8 @@ def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
     if isinstance(value, dict):
         for key, child in value.items():
             name = str(key)
+            if name in _ROUTING_FIELDS:
+                continue
             if not (name.endswith("_raw") and name.removesuffix("_raw") in value):
                 yield from _observation_texts(child, f"{path}.{name}" if path else name)
     elif isinstance(value, list):
