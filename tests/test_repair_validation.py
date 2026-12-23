@@ -429,10 +429,10 @@ def test_partial_review_cannot_meet_target_even_when_completed_scores_are_good(
 
 
 def test_binary_evidence_upgrade_preserves_compiler_but_invalidates_old_reviews():
-    # The binary projection upgrade changes review identity, not claim semantics.
-    previous = "d12927a00d12c8e4ea6b3ac24a89b1dda36a8fc9a9867383c3e36e74a1d60cb3"
+    # An evidence version upgrade changes review identity, not claim semantics.
+    previous = "2836da5a7c8c7633fbaab2a89e76cf136a3f467a51f8bd164b602cb74039b070"
     assert compiler_policy_hash("causal") == (
         "2b59e23a60bcc867d7779c07f0767dd096c2e67a3c11b91c1d662653f5f1604a")
     assert judge_policy_hash(behavior_strictness="causal") == (
-        "2836da5a7c8c7633fbaab2a89e76cf136a3f467a51f8bd164b602cb74039b070")
+        "d7c93de0eb76c77cf9f4879d8b9e06a8194309a6ebb30a1999da9b20b2f1ae31")
     assert not compatible_judge_policy(previous, behavior_strictness="causal")
