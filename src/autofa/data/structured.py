@@ -238,7 +238,8 @@ def message_steps(message: dict[str, Any]) -> tuple[list[dict], list[str]]:  # n
     content = message.get("content", message.get("text"))
     reasoning = message.get("reasoning_content", message.get("reasoning"))
     if kind == "reasoning":
-        reasoning = message.get("summary", content)
+        # Servers that return raw reasoning send it as content with an empty summary.
+        reasoning = message.get("summary") or content
         content = None
     if kind in {"function_call_output", "tool_result"}:
         source = "tool"
