@@ -30,7 +30,7 @@ from autofa.data.evidence_refs import compact_trace
 from autofa.data.remote_api import DataApiClient, DataApiError
 from autofa.data.source_normalization import _validate_identities, normalize_events
 
-ADAPTER_VERSION = 16
+ADAPTER_VERSION = 17  # earlier caches miss raw reasoning when the summary is empty
 GRADER_CALLS_EXCLUDED_VERSION = 15  # earlier prepared caches can retain graders' calls
 UTF8_SLICE_CACHE_VERSION = 16  # earlier caches can contain replacement characters at boundaries
 
