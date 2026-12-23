@@ -13,9 +13,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-# Version 5 classifies exact fragments with analyzer omission provenance.
+# Version 6 reads raw reasoning content when a Responses summary is empty.
 # Share this execution contract with aggregate census reuse, not causal reviews.
-DETECTOR_EXECUTION_VERSION = 5
+DETECTOR_EXECUTION_VERSION = 6
 
 
 class DetectorCheckpoints:
