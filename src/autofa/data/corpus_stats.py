@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from autofa.data.parquet_store import _is_correct
@@ -15,7 +15,7 @@ from autofa.data.trace_fields import surface_byte_shares
 from autofa.data.trajectory import parse_trajectory
 
 _ERROR_RE = re.compile(
-    r"(?:Error|Exception|Traceback|FAILED|AssertionError|exit code[=:]?\s*\d+|"
+    r"(?:Error|Exception|Traceback|FAILED|AssertionError|exit code[=:]?\s*(?!0+\b)\d+|"
     r"No such file|Permission denied|ModuleNotFoundError)[^\n]{0,120}",
     re.I,
 )
@@ -33,6 +33,38 @@ def _normalize_error(s: str) -> str:
     for pat, repl in _NORMALIZE_RE:
         out = pat.sub(repl, out)
     return out[:160]
+
+
+# ATIF fields that say where a result belongs, not what the tool returned.
+_ROUTING_FIELDS = {"source_call_id", "subagent_trajectory_ref"}
+# Words that tools put in an error field to say there was no error.
+_NO_ERROR = {"none", "null", "nil", "n/a", "false", "no", "0", "ok", "success"}
+
+
+def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
+    """Yield the texts of a tool result to scan for errors, decoded JSON included.
+
+    A field whose name reports an error is prefixed with its path, so
+    ``{"error": {"message": "mailbox full"}}`` reads ``error.message: mailbox full``.
+    Values such as ``"error": null`` or ``"error": "none"`` report nothing, and the raw copy that
+    parsing keeps beside a decoded value would count it twice.
+    """
+    if isinstance(value, dict):
+        for key, child in value.items():
+            name = str(key)
+            if name in _ROUTING_FIELDS:
+                continue
+            if not (name.endswith("_raw") and name.removesuffix("_raw") in value):
+                yield from _observation_texts(child, f"{path}.{name}" if path else name)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _observation_texts(child, path)
+    elif value:
+        text = str(value)
+        named = _ERROR_RE.search(path) and not _ERROR_RE.search(text)
+        if named and text.strip().casefold() in _NO_ERROR:
+            return
+        yield f"{path}: {text}" if named else text
 
 
 def _response_text(item: dict[str, Any]) -> str:
@@ -89,13 +121,11 @@ def contrastive_corpus_stats(
                 (tool_fail if fail else tool_pass)[t.name] += t.count
             # Error signatures from observations
             for step in result._steps or []:
-                obs = step.get("observation")
-                if not isinstance(obs, str):
-                    continue
-                for m in _ERROR_RE.findall(obs):
-                    sig = _normalize_error(m)
-                    if len(sig) >= 8:
-                        (err_fail if fail else err_pass)[sig] += 1
+                for obs in _observation_texts(step.get("observation")):
+                    for m in _ERROR_RE.findall(obs):
+                        sig = _normalize_error(m)
+                        if len(sig) >= 8:
+                            (err_fail if fail else err_pass)[sig] += 1
         else:
             (step_fail if fail else step_pass).append(0)
 
