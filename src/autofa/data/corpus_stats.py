@@ -37,6 +37,8 @@ def _normalize_error(s: str) -> str:
 
 # ATIF fields that say where a result belongs, not what the tool returned.
 _ROUTING_FIELDS = {"source_call_id", "subagent_trajectory_ref"}
+# Words that tools put in an error field to say there was no error.
+_NO_ERROR = {"none", "null", "nil", "n/a", "false", "no", "0", "ok", "success"}
 
 
 def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
@@ -44,7 +46,7 @@ def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
 
     A field whose name reports an error is prefixed with its path, so
     ``{"error": {"message": "mailbox full"}}`` reads ``error.message: mailbox full``.
-    Empty values such as ``"error": null`` report nothing, and the raw copy that
+    Values such as ``"error": null`` or ``"error": "none"`` report nothing, and the raw copy that
     parsing keeps beside a decoded value would count it twice.
     """
     if isinstance(value, dict):
@@ -60,6 +62,8 @@ def _observation_texts(value: Any, path: str = "") -> Iterator[str]:
     elif value:
         text = str(value)
         named = _ERROR_RE.search(path) and not _ERROR_RE.search(text)
+        if named and text.strip().casefold() in _NO_ERROR:
+            return
         yield f"{path}: {text}" if named else text
 
 

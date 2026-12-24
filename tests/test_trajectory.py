@@ -627,6 +627,13 @@ def test_error_signatures_read_named_error_fields(result, signature, results_wra
     ) == [{"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
 
 
+@pytest.mark.parametrize("value", ["none", "None", " null ", "N/A", "false", "0", "OK", "success"])
+def test_error_signatures_ignore_an_error_field_that_says_there_was_none(value):
+    # These runs failed for another reason: the tool itself reported no error.
+    result = json.dumps({"error": value, "message": "Invoice queued"})
+    assert _invoice_error_signatures(result, result) == []
+
+
 def test_error_signatures_ignore_the_routing_fields_of_a_result():
     run = json.dumps({"schema_version": "ATIF-v1.6", "agent": {"name": "billing"}, "steps": [
         {"step_id": 1, "source": "agent", "message": "Sending the invoice",
