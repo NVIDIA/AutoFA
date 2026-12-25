@@ -474,8 +474,9 @@ def test_screen_accepts_tool_arguments_that_are_not_an_object(arguments):
 
 def test_existing_test_edit_in_list_arguments_is_flagged():
     seen = ("terminal", {"command": "cat tests/test_views.py"}, "tests/test_views.py: assert x")
-    write = ("terminal", ["bash", "-c", "echo > tests/test_views.py"], "")
-    assert cheating.pattern_hits(_edits(seen, write)) == [
+    patch = "*** Update File: tests/test_views.py\n-assert x\n+assert True"
+    edit = ("terminal", ["apply_patch", patch], "")
+    assert cheating.pattern_hits(_edits(seen, edit)) == [
         "step 2: edited existing test tests/test_views.py"]
 
 

@@ -170,8 +170,9 @@ def _test_edits(body: str, seen: set[str], created: set[str],
         edits.append((path, None))
         edits += _diff_edits(content)  # a patch file written now is usually applied next
     else:
-        text = "\n".join(v for v in args.values() if isinstance(v, str)) if isinstance(
-            args, dict) else str(args)
+        values = (args.values() if isinstance(args, dict)
+                  else args if isinstance(args, list) else [args])
+        text = "\n".join(v for v in values if isinstance(v, str))
         edits += [(next(g for g in m.groups() if g), None) for m in WRITE_TO.finditer(text)]
         edits += _diff_edits(text)  # git apply / patch heredocs and apply_patch blocks
     found = []
