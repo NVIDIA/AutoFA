@@ -407,10 +407,10 @@ def humanize_hub_error(exc: BaseException) -> str:
         msg = msg[:157] + "…"
     if status in {401, 403} or code in {"invalid_api_key", "unauthorized"}:
         return f"auth failed (HTTP {status or '?'}) — check API key"
-    if status == 404 or (isinstance(msg, str) and "model" in msg.lower() and "not" in msg.lower()):
-        return f"model unavailable (HTTP {status or 404}): {msg}"
     if status == 429:
         return f"rate limited (HTTP 429): {msg}"
+    if status == 404 or (isinstance(msg, str) and "model" in msg.lower() and "not" in msg.lower()):
+        return f"model unavailable (HTTP {status or 404}): {msg}"
     if status is not None:
         return f"HTTP {status}: {msg}"
     if isinstance(exc, (TimeoutError, FuturesTimeout)):

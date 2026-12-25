@@ -41,6 +41,8 @@ def _redact(message: str, secrets: list[str]) -> str:
 def _safe_error(error: BaseException | str, secrets: list[str]) -> str:
     # Redact before humanization truncates the message, preserving status metadata.
     message = _redact(str(error), secrets)
+    if isinstance(error, str):  # the probe already humanized it
+        return message
     safe = TimeoutError(message) if isinstance(error, TimeoutError) else RuntimeError(message)
     for attribute in ("status_code", "code"):
         value = getattr(error, attribute, None)
