@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from autofa.data.artifact_evidence import (
     is_candidate_patch_artifact,
     is_outcome_text_artifact,
+    without_reference_fields,
 )
 from autofa.data.source_errors import SourceDataError
 
@@ -23,6 +24,7 @@ _MAX_INVENTORY_ARTIFACTS = 12
 
 _SUMMARY_FIELDS = (
     "reward",
+    "judge_score",
     "score",
     "reason_score",
     "format_error",
@@ -37,6 +39,11 @@ _SUMMARY_FIELDS = (
     "num_steps_total",
     "problem_accuracy",
     "subtask_accuracy",
+    "partial_credit",
+    "num_tests_passed",
+    "num_tests_total",
+    "num_tests_failed",
+    "num_tests_skipped",
 )
 _METRIC_SUMMARY_FIELDS = frozenset(
     {
@@ -47,6 +54,11 @@ _METRIC_SUMMARY_FIELDS = frozenset(
         "num_steps_total",
         "problem_accuracy",
         "subtask_accuracy",
+        "partial_credit",
+        "num_tests_passed",
+        "num_tests_total",
+        "num_tests_failed",
+        "num_tests_skipped",
     }
 )
 _REFERENCE_ANSWER_FIELDS = (
@@ -127,11 +139,24 @@ def load_outcome_evidence_record(
         if isinstance(artifact.get("text"), str)
         and is_outcome_text_artifact(artifact)
     ]
+    artifact_evidence, artifact_receipt = _verifier_artifact_outcome(artifacts)
+    if artifact_evidence is not None:
+        _merge_outcome_evidence(evidence, artifact_evidence)
+        receipt = {
+            **receipt,
+            "fields_found": sorted(
+                {*receipt.get("fields_found", []), *artifact_receipt.get("fields_found", [])}
+            ),
+            "artifact_fields_found": fallback_fields,
+        }
+        if evidence["semantics"] == "unknown" and artifact_evidence["semantics"] != "unknown":
+            evidence["semantics"] = artifact_evidence["semantics"]
+            receipt["semantics"] = artifact_evidence["semantics"]
     if record is None and fallback_fields:
         receipt = {
             **receipt,
             "status": "artifact_fallback",
-            "fields_found": fallback_fields,
+            "fields_found": sorted({*receipt.get("fields_found", []), *fallback_fields}),
             "artifact_fallback": True,
         }
     patch = next(
@@ -197,6 +222,7 @@ def project_outcome_evidence(
     }
     candidates = (
         *_execution_outcome_sources(record),
+        _structured_verdict_source(record),
         _judge_evaluation_source(record),
         _comparison_trial_source(record),
         _pairwise_game_source(record),
@@ -322,21 +348,135 @@ def _generation_status_source(record: dict[str, Any]) -> _Source | None:
     )
 
 
+def _compact_verifier_diagnostics(raw: Any) -> list[dict[str, Any]] | dict[str, Any] | None:
+    """Keep compact verifier diagnostics without verbose shell boilerplate or references."""
+    sanitized = without_reference_fields(raw)
+    if isinstance(sanitized, dict):
+        return sanitized or None
+    if not isinstance(sanitized, list):
+        return None
+    compact: list[dict[str, Any]] = []
+    for entry in sanitized[:_MAX_ENTRIES]:
+        if not isinstance(entry, dict):
+            continue
+        cleaned = {}
+        for key, value in entry.items():
+            if value is None:
+                continue
+            if key == "command" and isinstance(value, str) and len(value) > 160:
+                cleaned[key] = value[:160] + "..."
+            else:
+                cleaned[key] = value
+        if cleaned:
+            compact.append(cleaned)
+    return compact or None
+
+
+def _structured_test_results_items(raw: Any) -> list[dict[str, Any]]:
+    """Project test_results, prioritizing failing test cases for CTRF or list schemas."""
+    sanitized = without_reference_fields(raw)
+    tests: list[dict[str, Any]] | None = None
+    if isinstance(sanitized, list) and sanitized and all(
+        isinstance(entry, dict) and "name" in entry and "status" in entry
+        for entry in sanitized
+    ):
+        tests = sanitized
+    elif isinstance(sanitized, dict):
+        nested = sanitized.get("results")
+        if isinstance(nested, dict) and isinstance(nested.get("tests"), list):
+            candidate = [
+                entry
+                for entry in nested["tests"]
+                if isinstance(entry, dict) and "name" in entry and "status" in entry
+            ]
+            if candidate:
+                tests = candidate
+    if tests is None:
+        return [
+            _item(
+                item_id="test-results",
+                kind="evaluator_result",
+                subject="candidate",
+                source_path="test_results",
+                value=sanitized,
+            )
+        ]
+
+    failing = [t for t in tests if str(t.get("status", "")).lower() != "passed"]
+    passing = [t for t in tests if str(t.get("status", "")).lower() == "passed"]
+    summary = {
+        "total": len(tests),
+        "passed": len(passing),
+        "failed_or_other": len(failing),
+        "failed_test_names": [str(t["name"]) for t in failing[:_MAX_ENTRIES]],
+    }
+    items = [
+        _item(
+            item_id="test-results-summary",
+            kind="evaluator_result",
+            subject="candidate",
+            source_path="test_results",
+            value=summary,
+        )
+    ]
+    for index, entry in enumerate((failing + passing)[:_MAX_ENTRIES]):
+        parts = [
+            str(entry[k]).strip()
+            for k in ("message", "trace")
+            if isinstance(entry.get(k), str) and entry[k].strip()
+        ]
+        detail_text = "\n".join(parts) if parts else None
+        meta = {
+            k: v
+            for k, v in entry.items()
+            if k not in ("message", "trace") and v is not None
+        }
+        items.append(
+            _item(
+                item_id=f"test-result-{index}",
+                kind="evaluator_result",
+                subject="candidate",
+                source_path=f"test_results[{index}]",
+                text=detail_text,
+                value=meta,
+            )
+        )
+    return items
+
+
 def _execution_outcome_sources(record: dict[str, Any]) -> list[_Source]:
     """Project bounded post-execution evidence without exposing reference solutions."""
-    summary = {
+    summary: dict[str, Any] = {
         key: record[key]
         for key in (
             "resolved",
             "evaluation_completed",
             "patch_applied",
             "terminus2_completed",
+            "partial_credit",
+            "num_tests_passed",
+            "num_tests_total",
+            "num_tests_failed",
+            "num_tests_skipped",
             "failure_kind",
             "failure_reason",
             "error",
+            "infrastructure_error",
+            "sandbox_error",
+            "timeout",
+            "timed_out",
         )
         if record.get(key) is not None
     }
+    raw_term = record.get("termination")
+    if isinstance(raw_term, dict):
+        compact_term = {
+            key: raw_term[key]
+            for key in ("reason", "exit_code", "detail", "failure_kind")
+            if raw_term.get(key) is not None
+        }
+        if compact_term:
+            summary["termination"] = without_reference_fields(compact_term)
     sources = []
     if summary:
         sources.append(
@@ -349,6 +489,23 @@ def _execution_outcome_sources(record: dict[str, Any]) -> list[_Source]:
                         subject="candidate",
                         source_path="execution",
                         value=summary,
+                    )
+                ],
+                semantics="judge",
+            )
+        )
+    diagnostics = _compact_verifier_diagnostics(record.get("verifier_diagnostics"))
+    if diagnostics is not None:
+        sources.append(
+            _Source(
+                "verifier_diagnostics",
+                [
+                    _item(
+                        item_id="verifier-diagnostics",
+                        kind="evaluator_result",
+                        subject="candidate",
+                        source_path="verifier_diagnostics",
+                        value=diagnostics,
                     )
                 ],
                 semantics="judge",
@@ -381,15 +538,7 @@ def _execution_outcome_sources(record: dict[str, Any]) -> list[_Source]:
         sources.append(
             _Source(
                 "test_results",
-                [
-                    _item(
-                        item_id="test-results",
-                        kind="evaluator_result",
-                        subject="candidate",
-                        source_path="test_results",
-                        value=test_results,
-                    )
-                ],
+                _structured_test_results_items(test_results),
                 semantics="judge",
             )
         )
@@ -549,6 +698,198 @@ def _field_source(
     )
     return _Source(key, [item], semantics)
 
+
+_VERDICT_EXCLUDED_KEYS = frozenset({"judge_close", "judge_runtime"})
+_VERDICT_SCALAR_KEYS = (
+    "verdict",
+    "judge_score",
+    "judge_reported_score",
+    "judge_reported_verdict",
+    "rubric_source",
+    "test_reward_raw",
+    "test_reward_source",
+)
+
+
+def _verifier_artifact_outcome(
+    artifacts: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Project structured outcome evidence from verifier JSON artifacts when present."""
+    for artifact in artifacts:
+        if (
+            artifact.get("role") != "verifier"
+            or artifact.get("name") != "evaluation-result.json"
+            or not isinstance(artifact.get("text"), str)
+        ):
+            continue
+        try:
+            parsed = json.loads(artifact["text"])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        return project_outcome_evidence(
+            parsed,
+            source_ref="rollout.artifacts/evaluation-result.json",
+        )
+    return None, {}
+
+
+def _merge_outcome_evidence(
+    target: dict[str, Any],
+    supplement: dict[str, Any],
+) -> None:
+    """Merge non-duplicate structured items and observed fields into target evidence."""
+    observed = target.setdefault("observed_outcome", {})
+    for key, value in (supplement.get("observed_outcome") or {}).items():
+        observed.setdefault(key, value)
+    existing_ids = {item.get("id") for item in target.get("items") or []}
+    for item in supplement.get("items") or []:
+        if item.get("id") not in existing_ids:
+            target.setdefault("items", []).append(item)
+            existing_ids.add(item.get("id"))
+    if target.get("semantics") in (None, "unknown") and supplement.get("semantics") not in (
+        None,
+        "unknown",
+    ):
+        target["semantics"] = supplement["semantics"]
+
+
+def _structured_verdict_source(record: dict[str, Any]) -> _Source | None:
+    """Project structured rubric verdicts, per-goal results, and judge notes."""
+    raw_verdict = record.get("verdict")
+    verdict = (
+        without_reference_fields(
+            {
+                key: value
+                for key, value in raw_verdict.items()
+                if key not in _VERDICT_EXCLUDED_KEYS
+            }
+        )
+        if isinstance(raw_verdict, dict)
+        else {}
+    )
+    raw_outcome = record.get("judge_outcome")
+    judge_outcome = (
+        without_reference_fields(
+            {
+                key: raw_outcome[key]
+                for key in ("status", "error", "terminal_text")
+                if raw_outcome.get(key) is not None
+            }
+        )
+        if isinstance(raw_outcome, dict)
+        else {}
+    )
+    if not verdict and not judge_outcome:
+        return None
+
+    items: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {
+        key: verdict[key]
+        for key in _VERDICT_SCALAR_KEYS
+        if verdict.get(key) is not None
+    }
+    if "judge_score" not in summary and record.get("judge_score") is not None:
+        summary["judge_score"] = record["judge_score"]
+    for key in ("n_simulator_messages", "user_correction"):
+        if record.get(key) is not None:
+            summary[key] = record[key]
+    intent_cov = record.get("intent_coverage")
+    if isinstance(intent_cov, dict):
+        for key in ("overall_score", "coverage_rate", "scope_precision"):
+            if intent_cov.get(key) is not None:
+                summary[f"intent_coverage_{key}"] = intent_cov[key]
+
+    raw_goals = verdict.get("goal_results")
+    goals = [
+        (idx, goal)
+        for idx, goal in enumerate(raw_goals)
+        if isinstance(goal, dict)
+    ] if isinstance(raw_goals, list) else []
+    if goals:
+        met_ids = [str(g.get("id") or f"goal_{idx}") for idx, g in goals if g.get("met") is True]
+        unmet_ids = [
+            str(g.get("id") or f"goal_{idx}") for idx, g in goals if g.get("met") is not True
+        ]
+        summary["goals_met"] = len(met_ids)
+        summary["goals_total"] = len(goals)
+        summary["unmet_goal_ids"] = unmet_ids
+        summary["met_goal_ids"] = met_ids
+
+    if summary:
+        items.append(
+            _item(
+                item_id="structured-verdict-summary",
+                kind="evaluator_result",
+                subject="candidate",
+                source_path="verdict",
+                value=summary,
+            )
+        )
+
+    notes = verdict.get("judge_notes")
+    if isinstance(notes, str) and notes.strip():
+        items.append(
+            _item(
+                item_id="structured-verdict-notes",
+                kind="judge_rationale",
+                subject="candidate",
+                source_path="verdict.judge_notes",
+                text=notes.strip(),
+            )
+        )
+
+    # Prioritize unmet rubric goals first so failure causes survive any budget cap.
+    ordered_goals = sorted(goals, key=lambda pair: (pair[1].get("met") is True, pair[0]))
+    for idx, goal in ordered_goals[:_MAX_ENTRIES]:
+        goal_id = str(goal.get("id") or f"goal_{idx}")
+        evidence_text = goal.get("evidence")
+        text = (
+            evidence_text.strip()
+            if isinstance(evidence_text, str) and evidence_text.strip()
+            else None
+        )
+        goal_value = {
+            key: value
+            for key, value in goal.items()
+            if key != "evidence" and value is not None
+        }
+        items.append(
+            _item(
+                item_id=f"verdict-goal-{goal_id}",
+                kind="evaluator_result",
+                subject="candidate",
+                source_path=f"verdict.goal_results[{idx}]",
+                text=text,
+                value=goal_value or {"id": goal_id},
+            )
+        )
+
+    terminal_text = judge_outcome.get("terminal_text")
+    judge_error = judge_outcome.get("error")
+    if (isinstance(terminal_text, str) and terminal_text.strip()) or judge_error is not None:
+        outcome_val = {
+            key: judge_outcome[key]
+            for key in ("status", "error")
+            if judge_outcome.get(key) is not None
+        }
+        items.append(
+            _item(
+                item_id="judge-outcome-summary",
+                kind="judge_rationale",
+                subject="candidate",
+                source_path="judge_outcome",
+                text=(
+                    terminal_text.strip()
+                    if isinstance(terminal_text, str) and terminal_text.strip()
+                    else None
+                ),
+                value=outcome_val or None,
+            )
+        )
+
+    return _Source("verdict", items, semantics="judge") if items else None
 
 def _judge_evaluation_source(record: dict[str, Any]) -> _Source | None:
     evaluations = record.get("judge_evaluations")
