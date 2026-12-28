@@ -72,6 +72,13 @@ def test_retry_preserves_denominator_and_all_semantic_counterexamples():
     assert result["behavior_specificity"] == pytest.approx(0.7)
     assert result["verdicts"][:3] == before["behavior_verdicts"][:3]
     assert before == original
+    # A completed review with a missing specificity score adds no weight:
+    # scores [0.8] and [0.5] merge to 0.65, not the completed-count 0.7.
+    before["n_behavior_specificity_scores"] = 1
+    fresh["n_behavior_specificity_scores"] = 1
+    result = merge_processing_retry(before, fresh, {"error"})
+    assert result["behavior_specificity"] == pytest.approx(0.65)
+    assert result["n_behavior_specificity_scores"] == 2
 
 
 def test_retry_recomputes_incomplete_review_count_over_preserved_full_cohort():

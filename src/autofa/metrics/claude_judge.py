@@ -781,6 +781,7 @@ def _parse_claim_result(
     result = {
         "behavior_purity": purity,
         "behavior_specificity": specificity if n_completed else None,
+        "n_behavior_specificity_scores": 1 if specificity is not None and n_completed else 0,
         "specificity_rationale": str(data.get("specificity_rationale") or "")[:240],
         "n_judged": len(verdicts), "n_yes": n_yes, "n_no": n_no,
         "n_uncertain": n_uncertain, "n_errors": n_errors, "n_completed": n_completed,
@@ -821,6 +822,7 @@ def _empty(*, rationale: str, harness: str = "claude") -> dict[str, Any]:
     return {
         "behavior_purity": 0.0,
         "behavior_specificity": None,
+        "n_behavior_specificity_scores": 0,
         "n_judged": 0,
         "n_yes": 0,
         "n_no": 0,
@@ -2197,6 +2199,7 @@ def judge_behavior_with_claude(  # noqa: C901
     result = {
         "behavior_purity": purity,
         "behavior_specificity": sum(specifics) / len(specifics) if specifics else None,
+        "n_behavior_specificity_scores": len(specifics),
         "specificity_rationale": (
             "Mean detector specificity across completed item reviews." if specifics else None
         ),

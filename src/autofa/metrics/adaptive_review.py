@@ -66,6 +66,20 @@ def sample_request(result: dict) -> dict | None:
     return None
 
 
+def specificity_score_count(value: dict, rows: list) -> int:
+    """Valid specificity scores behind a batch mean, for use as merge weight.
+
+    A completed verdict can have a missing or invalid score, which the judge
+    excludes from the batch mean, so the recorded score count is the weight.
+    Results recorded before that count existed fall back to the completed
+    verdict count.
+    """
+    count = value.get("n_behavior_specificity_scores")
+    if type(count) is int and count >= 0:
+        return count
+    return sum(row.get("verdict") in {"yes", "no"} for row in rows)
+
+
 def merge_expanded_review(original: dict, additional: dict) -> dict:
     """Append new findings without replacing or averaging away the original ones."""
     original_ids = {row["item_id"] for row in original["verdicts"]}
@@ -91,17 +105,19 @@ def merge_expanded_review(original: dict, additional: dict) -> dict:
     result["behavior_purity"] = (
         result["n_yes"] / (len(rows) - result["n_errors"]) if result["n_completed"] else None)
     result["reused_stages"] = original.get("reused_stages", 0) + additional.get("reused_stages", 0)
-    # Specificity is scored over completed (yes/no) reviews only, so weight
-    # each side by its completed count, not by all judged rows.
+    # Specificity is scored over completed (yes/no) reviews only, and a
+    # completed review can still lack a valid score, so weight each side by
+    # the number of scores in its batch mean, not by judged rows.
     specifics = [(value.get("behavior_specificity"),
-                  sum(row.get("verdict") in {"yes", "no"}
-                      for row in value.get("verdicts") or []))
+                  specificity_score_count(value, value.get("verdicts") or []))
                  for value in (original, additional)
                  if type(value.get("behavior_specificity")) in (int, float)]
     if specifics and sum(weight for _, weight in specifics):
         result["behavior_specificity"] = (
             sum(score * weight for score, weight in specifics)
             / sum(weight for _, weight in specifics))
+        result["n_behavior_specificity_scores"] = sum(
+            weight for _, weight in specifics)
     calibrations = [row["claim_calibration"] for row in result["item_calibrations"]
                     if row.get("claim_calibration")]
     if calibrations and len({value["status"] for value in calibrations}) == 1:

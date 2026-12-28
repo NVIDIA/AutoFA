@@ -126,7 +126,11 @@ def retain_current_diagnostic_feedback(rt, fn, scores: dict, result: dict) -> di
     if not extra_rows:
         return result
     extra_ids = {row["item_id"] for row in extra_rows}
+    # The retained rows are a subset, so the whole-batch specificity score
+    # count does not describe them; drop it and let the merge fall back to
+    # the subset's completed rows.
     extra = {**checked, "verdicts": extra_rows, "n_judged": len(extra_rows),
+             "n_behavior_specificity_scores": None,
              "item_calibrations": [
                  row for row in checked.get("item_calibrations") or []
                  if row.get("item_id") in extra_ids],

@@ -237,6 +237,9 @@ def _merge_result(scores: dict, fresh: dict, retained: list[dict], cohort: list[
             row.get("completion_status") == "needs_evidence_review" for row in rows
         ),
         "behavior_purity": purity,
+        # Specificity here is the fresh or retained mean, not a cohort mean,
+        # so no valid-score count describes these rows.
+        "n_behavior_specificity_scores": None,
         "item_calibrations": list(calibrations.values()),
         "rationale": (
             f"{counts['yes']}/{len(rows)} labels confirmed; {counts['no']} rejected; "

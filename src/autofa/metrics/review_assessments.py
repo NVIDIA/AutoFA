@@ -14,6 +14,7 @@ _HISTORY = "behavior_review_assessments"
 _EXTRA_FIELDS = {
     "claim_hash", "claim_contract", "claim_compilation", "claim_calibration",
     "item_calibrations", "calibration_hint", "specificity_rationale",
+    "n_behavior_specificity_scores",
     "final_review", "round_review", "selection_review",
 }
 

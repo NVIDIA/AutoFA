@@ -42,20 +42,6 @@ from autofa.session.discovery_target import agent_target_grade_for_runtime
 from autofa.util.cancellation import cancellation_guard, check_cancelled
 
 
-def _within_parent_lift(precision: float, within_acc: Any) -> float:
-    """Child precision over the parent fail rate, both on the weighted basis.
-
-    ``n_fail_total``/``n_pass_total`` are weighted population estimates while
-    ``n_items`` is the raw scored-row count, so dividing one by the other
-    understates lift by roughly the sampling weight.
-    """
-    parent_total = float(within_acc.n_fail_total) + float(within_acc.n_pass_total)
-    if not parent_total:
-        return 0.0
-    parent_fail_rate = float(within_acc.n_fail_total) / parent_total
-    return precision / parent_fail_rate if parent_fail_rate > 0 else 0.0
-
-
 def _current_scores(rt: Runtime, fn: Any) -> dict[str, Any]:
     """Resolve display quality under its saved strategy and the active Judge Policy."""
     from autofa.metrics.task_support import build_task_support, task_support_assessment
@@ -1886,8 +1872,14 @@ def _evaluate_streaming(  # noqa: C901
                 ):
                     if src in wprimary:
                         scores[dst] = wprimary[src]
-                scores["within_lift"] = _within_parent_lift(
-                    float(scores["within_precision"]), wacc
+                parent_fail_rate = (
+                    float(wacc.n_fail_total) / float(wacc.n_items)
+                    if wacc.n_items
+                    else 0.0
+                )
+                child_fail_rate = float(scores["within_precision"])
+                scores["within_lift"] = (
+                    child_fail_rate / parent_fail_rate if parent_fail_rate > 0 else 0.0
                 )
             else:
                 scores["within_precision"] = 0.0
@@ -1934,6 +1926,7 @@ def _evaluate_streaming(  # noqa: C901
             "behavior_n_no",
             "behavior_n_uncertain",
             "behavior_n_completed",
+            "n_behavior_specificity_scores",
             "behavior_n_errors",
             "behavior_n_review_incomplete",
             "behavior_review_phase",
@@ -1991,6 +1984,7 @@ def _evaluate_streaming(  # noqa: C901
             scores["behavior_specificity"] = prev["behavior_specificity"]
         else:
             scores.pop("behavior_specificity", None)
+            scores.pop("n_behavior_specificity_scores", None)
 
         scores["errors"] = acc.errors
         scores["error_examples"] = acc.error_examples
