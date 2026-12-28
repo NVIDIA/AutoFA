@@ -451,7 +451,7 @@ def test_partly_recorded_metrics_are_flagged_with_their_coverage() -> None:
     ((20, 20), ["5.0", "2.5"], "0.5×"),
     ((20, 0), ["5.0", "—"], "—"),
     (None, ["5.0", "2.5"], "0.5×"),
-], ids=["ten_without_transcript", "all_recorded", "none_recorded", "metric_absent"])
+], ids=["ten_without_trace", "all_recorded", "none_recorded", "metric_absent"])
 def test_tool_table_divides_by_the_rollouts_with_a_tool_call_count(
     covered, values, ratio,
 ) -> None:

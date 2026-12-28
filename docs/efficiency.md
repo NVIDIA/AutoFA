@@ -166,6 +166,7 @@ rules.
 
 AutoFA keeps recorded zeros, omits missing values, and only derives or estimates
 values using rules disclosed in the report. It does not silently invent unavailable
-metrics. Assistant turns and tool calls are counted from the transcript, so a rollout whose
-transcript is missing or unreadable is omitted from both instead of counting as zero, and
-**Tool calls per rollout** is an average over the rollouts that have a tool-call count.
+metrics. Assistant turns and tool calls are counted from the trace. When a rollout's recorded
+event count is zero, a zero in either is omitted as missing; a nonzero count is kept, and so is
+every value of a rollout without an event count. **Tool calls per rollout** is an average over
+the rollouts that have a tool-call count.

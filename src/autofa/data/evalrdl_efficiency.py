@@ -17,7 +17,7 @@ are not guessed.
 
 A missing column, or a column that is entirely null, is reported as a warning
 and left out. Recorded zeros stay in the metric. Turns and tool calls are counted from
-the transcript, so their zeros are missing values where EvalRDL read no transcript.
+the trace, so their zeros are missing values where EvalRDL read no trace events.
 Nothing is estimated from text length. A remote
 download keeps the same rows in its trace index when it has no parquet tables.
 
@@ -61,8 +61,8 @@ _TOKEN_EVENT_COLUMN = {
     "cached_tokens": "cached_tokens",
     "reasoning_tokens": "reasoning_tokens",
 }
-# Rollout columns that EvalRDL counts from the transcript's events.
-_TRANSCRIPT_COUNTS = {"n_assistant_turns", "n_tool_calls"}
+# Rollout columns that EvalRDL counts from the trace's events.
+_TRACE_COUNTS = {"n_assistant_turns", "n_tool_calls"}
 _READS = {
     "rollouts": (
         *_ROLL_KEYS,
@@ -918,18 +918,18 @@ def _metric_series(
     events: pl.DataFrame,
 ) -> tuple[pl.Series | None, str | None]:
     if table == "rollouts":
-        if column in _TRANSCRIPT_COUNTS:
+        if column in _TRACE_COUNTS:
             rollouts = _without_untraced_zeros(rollouts, column)
         return _aligned(rollouts, column), None
     return _call_totals(events, column, label, rollouts)
 
 
 def _without_untraced_zeros(rollouts: pl.DataFrame, column: str) -> pl.DataFrame:
-    """Null a transcript count of zero where EvalRDL read no transcript.
+    """Null an activity count of zero where EvalRDL read no trace events.
 
     ``n_events`` counts the same lanes as the turn and tool-call totals, so when it is zero
     those totals are zero by default rather than recorded. It is null when the run's reader
-    does not supply transcripts, and then the totals stay as they are.
+    does not supply traces, and then the totals stay as they are.
     """
     if not {column, "n_events"} <= set(rollouts.columns):
         return rollouts

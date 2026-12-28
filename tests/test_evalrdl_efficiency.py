@@ -434,21 +434,21 @@ def test_agent_rollups_and_detailed_tools_use_evalrdl_accounts(tmp_path) -> None
 
 
 def _activity(payload) -> dict:
-    """Coverage and group means of the two counts EvalRDL takes from the transcript."""
+    """Coverage and group means of the two counts EvalRDL takes from the trace."""
     metrics = _metrics(payload)
     return {name: (metrics[name]["overall"]["n"], metrics[name]["pass"].get("mean"),
                    metrics[name]["fail"].get("mean")) for name in ("n_turns", "n_tool_calls")}
 
 
-def test_rollouts_without_a_transcript_are_missing_from_activity_metrics(tmp_path) -> None:
-    # 20 correct and 20 incorrect rollouts make 5 calls in 5 turns wherever a transcript was
+def test_rollouts_without_a_trace_are_missing_from_activity_metrics(tmp_path) -> None:
+    # 20 correct and 20 incorrect rollouts make 5 calls in 5 turns wherever a trace was
     # read. EvalRDL writes n_events, turns and calls as 0 for the 10 incorrect ones without one.
     tasks = [f"t{index:02d}" for index in range(40)]
     counts = [5] * 30 + [0] * 10
     _table(tmp_path, "rollouts", task_id=tasks, reward=[1.0] * 20 + [0.0] * 20,
            prompt_tokens=[100] * 40, completion_tokens=[10] * 40,
            n_events=[2 * n for n in counts], n_assistant_turns=counts, n_tool_calls=counts)
-    # Lanes that are not the rollout's own turns do not make up for a missing transcript.
+    # Lanes that are not the rollout's own turns do not make up for a missing trace.
     _table(tmp_path, "events", task_id=tasks, lane=["trace"] * 30 + ["model_call"] * 10,
            event_idx=[0] * 40)
     called = [task for task in tasks[:30] for _ in range(5)]
@@ -468,20 +468,20 @@ def test_rollouts_without_a_transcript_are_missing_from_activity_metrics(tmp_pat
     assert metrics["avg_tool_calls_per_turn"]["overall"]["n"] == 30
     # Failure cards read the same per-rollout values.
     assert payload["_attempts"]["values"]["n_tool_calls"] == [5] * 30 + [None] * 10
-    # Token totals do not come from the transcript, so they still cover every rollout.
+    # Token totals do not come from the trace, so they still cover every rollout.
     assert metrics["input_tokens"]["overall"]["n"] == 40
     assert verify_efficiency_data(run).n_with_tokens == 40
     assert payload["has_agent_activity"] is True
 
 
 @pytest.mark.parametrize("n_events,expected", [
-    # b's transcript was read and holds no assistant turn or call: both zeros are recorded.
+    # b's trace was read and holds no assistant turn or call: both zeros are recorded.
     ([4, 1], {"n_turns": (2, 2, 0), "n_tool_calls": (2, 3, 0)}),
-    # A run whose reader never looks for transcripts has no event count to go by.
+    # A run whose reader never looks for traces has no event count to go by.
     ([None, None], {"n_turns": (2, 2, 0), "n_tool_calls": (2, 3, 0)}),
-    # Only a zero can stand for a missing transcript; a's counts were recorded.
+    # Only a zero can stand for a missing trace; a's counts were recorded.
     ([0, 1], {"n_turns": (2, 2, 0), "n_tool_calls": (2, 3, 0)}),
-], ids=["transcript_without_calls", "no_event_counts", "nonzero_counts"])
+], ids=["trace_without_calls", "no_event_counts", "nonzero_counts"])
 def test_recorded_activity_counts_are_kept(tmp_path, n_events, expected) -> None:
     _table(tmp_path, "rollouts", task_id=["a", "b"], reward=[1.0, 0.0], n_events=n_events,
            n_assistant_turns=[2, 0], n_tool_calls=[3, 0])
