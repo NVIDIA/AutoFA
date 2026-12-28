@@ -91,7 +91,11 @@ def merge_expanded_review(original: dict, additional: dict) -> dict:
     result["behavior_purity"] = (
         result["n_yes"] / (len(rows) - result["n_errors"]) if result["n_completed"] else None)
     result["reused_stages"] = original.get("reused_stages", 0) + additional.get("reused_stages", 0)
-    specifics = [(value.get("behavior_specificity"), value.get("n_judged", 0))
+    # Specificity is scored over completed (yes/no) reviews only, so weight
+    # each side by its completed count, not by all judged rows.
+    specifics = [(value.get("behavior_specificity"),
+                  sum(row.get("verdict") in {"yes", "no"}
+                      for row in value.get("verdicts") or []))
                  for value in (original, additional)
                  if type(value.get("behavior_specificity")) in (int, float)]
     if specifics and sum(weight for _, weight in specifics):
