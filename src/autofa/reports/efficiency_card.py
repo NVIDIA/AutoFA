@@ -557,8 +557,8 @@ _OVERVIEW_JS = "\n" + _OVERVIEW_MARKER + r"""
     ['uncached_tokens', 'Uncached input tokens',
       'Input tokens minus cached input tokens. Omit rollouts without recorded cached tokens.'],
     ['total_tokens', 'Total tokens', 'Input tokens plus classified output tokens. Omit rollouts missing either component.'],
-    ['n_turns', 'Assistant turns', 'Use the EvalRDL rollout assistant-turn total. Omit rollouts without that total.'],
-    ['n_tool_calls', 'Tool calls', 'Use the recorded number of tool calls. Parallel calls count separately. Omit when no count is recorded.'],
+    ['n_turns', 'Assistant turns', 'Use the EvalRDL rollout assistant-turn total. Omit rollouts without that total or without a recorded transcript.'],
+    ['n_tool_calls', 'Tool calls', 'Use the recorded number of tool calls. Parallel calls count separately. Omit rollouts without a count or without a recorded transcript.'],
     ['avg_tool_calls_per_turn', 'Tool calls per turn', 'Tool calls divided by assistant turns. Omit when either value is missing or turns is zero.'],
     ['tool_arg_chars', 'Tool argument characters', 'Sum exact recorded tool-argument characters using EvalRDL transcript-account rules. Omit when argument characters are unavailable.'],
     ['tool_output_chars', 'Tool output characters', 'Sum exact recorded characters returned by tools using EvalRDL transcript-account rules. Omit when tool-result characters are unavailable.'],
@@ -622,10 +622,13 @@ _OVERVIEW_JS = "\n" + _OVERVIEW_MARKER + r"""
   }
 
   function toolTable(report) {
+    // Rollouts without a recorded tool-call count are missing, not rollouts without calls.
+    const calls = (report.metrics || []).find(metric => metric.name === 'n_tool_calls');
+    const perRollout = (total, all, counted = all) => !all ? 0 : counted ? total / counted : null;
     const tools = (report.tool_types || []).map(tool => ({
       name: tool.name,
-      correct: report.n_pass ? tool.pass / report.n_pass : 0,
-      incorrect: report.n_fail ? tool.fail / report.n_fail : 0,
+      correct: perRollout(tool.pass, report.n_pass, calls?.pass?.n),
+      incorrect: perRollout(tool.fail, report.n_fail, calls?.fail?.n),
     })).sort((a, b) => b.incorrect - a.incorrect).slice(0, 12);
     if (!tools.length) return '';
     const scale = Math.max(
@@ -633,13 +636,14 @@ _OVERVIEW_JS = "\n" + _OVERVIEW_MARKER + r"""
     const bar = (kind, value) => `<div class="tool-bar-row">
       <span class="tool-bar-track"><span class="tool-bar ${kind}"
         style="width:${100 * value / scale}%"></span></span>
-      <span class="tool-bar-value">${value.toFixed(1)}</span></div>`;
+      <span class="tool-bar-value">${value == null ? '—' : value.toFixed(1)}</span></div>`;
     const rows = tools.map(tool => `<div class="tool-rates-row">
       <span class="tool-rates-name" title="${escapeHtml(tool.name)}">${escapeHtml(tool.name)}</span>
       <div class="tool-rates-bars">
         ${bar('correct', tool.correct)}${bar('incorrect', tool.incorrect)}</div>
       <span class="tool-ratio">
-        ${tool.correct ? (tool.incorrect / tool.correct).toFixed(1) + '×' : '—'}</span>
+        ${tool.correct && tool.incorrect != null
+          ? (tool.incorrect / tool.correct).toFixed(1) + '×' : '—'}</span>
     </div>`).join('');
     return `<h3>Tool calls per rollout</h3><div class="tool-rates">
       <div class="tool-rates-row tool-rates-head">

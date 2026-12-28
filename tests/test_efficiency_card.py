@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -443,6 +444,34 @@ def test_partly_recorded_metrics_are_flagged_with_their_coverage() -> None:
     assert ("Input tokens, Reasoning tokens: 819 of 1,152 rollouts "
             "(504 of 504 correct, 315 of 648 incorrect)") in notice
     assert "Assistant turns" not in notice
+
+
+@pytest.mark.parametrize("covered,values,ratio", [
+    ((20, 10), ["5.0", "5.0"], "1.0×"),
+    ((20, 20), ["5.0", "2.5"], "0.5×"),
+    ((20, 0), ["5.0", "—"], "—"),
+    (None, ["5.0", "2.5"], "0.5×"),
+], ids=["ten_without_transcript", "all_recorded", "none_recorded", "metric_absent"])
+def test_tool_table_divides_by_the_rollouts_with_a_tool_call_count(
+    covered, values, ratio,
+) -> None:
+    metrics = [] if covered is None else [{
+        "name": "n_tool_calls", "label": "Tool calls", "overall": {"n": sum(covered)},
+        "pass": {"n": covered[0]}, "fail": {"n": covered[1]},
+    }]
+    n_fail_calls = 0 if covered == (20, 0) else 50
+    report = {
+        "source": "evalrdl", "n_items": 40, "n_pass": 20, "n_fail": 20, "pricing": {},
+        "metrics": metrics, "has_agent_activity": True,
+        "tool_types": [{"name": "bash", "overall": 100 + n_fail_calls, "pass": 100,
+                        "fail": n_fail_calls}],
+        "sections": {"activity": {"metrics": ["n_tool_calls"]}},
+    }
+    html = _boot_overview(
+        report, layout="replace", inspect="document.getElementById('cards').innerHTML",
+    )
+    assert re.findall(r'tool-bar-value">([^<]+)<', html) == values
+    assert re.findall(r'tool-ratio">\s*([^<\s]+)', html) == [ratio]
 
 
 # --- Efficiency of the attempts each failure card matched ---

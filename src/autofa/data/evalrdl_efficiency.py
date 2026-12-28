@@ -16,8 +16,9 @@ selected model. Auxiliary models are excluded, and ambiguous model identities
 are not guessed.
 
 A missing column, or a column that is entirely null, is reported as a warning
-and left out. Recorded zeros stay in the metric. Nothing is estimated from text
-length. A remote
+and left out. Recorded zeros stay in the metric. Turns and tool calls are counted from
+the transcript, so their zeros are missing values where EvalRDL read no transcript.
+Nothing is estimated from text length. A remote
 download keeps the same rows in its trace index when it has no parquet tables.
 
 Cost is simulated from the recorded token counts:
@@ -60,11 +61,14 @@ _TOKEN_EVENT_COLUMN = {
     "cached_tokens": "cached_tokens",
     "reasoning_tokens": "reasoning_tokens",
 }
+# Rollout columns that EvalRDL counts from the transcript's events.
+_TRANSCRIPT_COUNTS = {"n_assistant_turns", "n_tool_calls"}
 _READS = {
     "rollouts": (
         *_ROLL_KEYS,
         "reward",
         "is_scored",
+        "n_events",
         "prompt_tokens",
         "completion_tokens",
         "n_assistant_turns",
@@ -914,8 +918,25 @@ def _metric_series(
     events: pl.DataFrame,
 ) -> tuple[pl.Series | None, str | None]:
     if table == "rollouts":
+        if column in _TRANSCRIPT_COUNTS:
+            rollouts = _without_untraced_zeros(rollouts, column)
         return _aligned(rollouts, column), None
     return _call_totals(events, column, label, rollouts)
+
+
+def _without_untraced_zeros(rollouts: pl.DataFrame, column: str) -> pl.DataFrame:
+    """Null a transcript count of zero where EvalRDL read no transcript.
+
+    ``n_events`` counts the same lanes as the turn and tool-call totals, so when it is zero
+    those totals are zero by default rather than recorded. It is null when the run's reader
+    does not supply transcripts, and then the totals stay as they are.
+    """
+    if not {column, "n_events"} <= set(rollouts.columns):
+        return rollouts
+    untraced = (pl.col("n_events") == 0) & (pl.col(column) == 0)
+    return rollouts.with_columns(
+        pl.when(untraced).then(None).otherwise(pl.col(column)).alias(column)
+    )
 
 
 def _aligned(frame: pl.DataFrame, column: str) -> pl.Series | None:
