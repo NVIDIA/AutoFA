@@ -520,6 +520,23 @@ def test_derive_trace_fields_atif():
     assert out.get("final_message") == "Done."
 
 
+@pytest.mark.parametrize("summary, expected", [
+    ([], "Raw reasoning"),
+    (None, "Raw reasoning"),
+    ([{"type": "summary_text", "text": "Short summary"}], "Short summary"),
+])
+def test_responses_reasoning_without_a_summary_keeps_its_content(summary, expected):
+    item = {"response_text": json.dumps({"output": [
+        {"type": "reasoning", "id": "rs_1", "summary": summary,
+         "content": [{"type": "reasoning_text", "text": "Raw reasoning"}]},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": "Done."}]},
+    ]}), "reasoning_text": ""}
+    parsed = parse_trajectory(item["response_text"])
+    assert [step.has_reasoning for step in parsed.steps_summary] == [True, False]
+    assert expected in derive_trace_fields(item)["reasoning_text"]
+
+
 def test_derive_trace_fields_plain_noop():
     item = {"response_text": "just a normal answer", "reasoning_text": "think"}
     out = derive_trace_fields(item)

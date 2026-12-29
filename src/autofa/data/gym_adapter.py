@@ -54,7 +54,7 @@ def load_gym_metadata(dir_path: Path) -> dict[str, Any]:
 def _cache_key(inputs: list[Path], meta_path: Path | None) -> str:
     h = hashlib.sha1()
     # Bump when conversion semantics change so stale flattened parquets rebuild.
-    h.update(b"v8-gym-all-record-columns\n")
+    h.update(b"v9-raw-reasoning-fallback\n")
     for p in sorted(inputs, key=lambda x: str(x)):
         st = p.stat()
         h.update(str(p.resolve()).encode())
