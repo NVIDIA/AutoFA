@@ -612,6 +612,24 @@ def test_parse_exploration_seed_auto():
     assert parse_exploration_seed(None) is None
     assert parse_exploration_seed(42) == 42
     assert parse_exploration_seed("7") == 7
+    assert parse_exploration_seed("") is None
+    assert parse_exploration_seed(42.0) == 42
+    assert parse_exploration_seed(" 7 ") == 7
+
+
+@pytest.mark.parametrize(
+    "seed", ["fortytwo", "42x", True, 1.5, float("nan"), float("inf"), [42]])
+def test_parse_exploration_seed_rejects_garbage_instead_of_auto(seed):
+    with pytest.raises(ValueError, match="exploration_seed"):
+        parse_exploration_seed(seed)
+
+
+def test_load_config_rejects_garbage_exploration_seed(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    path.write_text('harness = "claude"\nexploration_seed = "fortytwo"\n')
+    monkeypatch.setenv("AUTOFA_CONFIG", str(path))
+    with pytest.raises(ValueError, match="exploration_seed"):
+        load_config()
 
 
 @pytest.mark.parametrize("seed,expected", [('"auto"', None), ('0', 0)])

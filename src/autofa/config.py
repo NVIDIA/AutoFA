@@ -481,22 +481,26 @@ def _config_template() -> tuple[tomlkit.TOMLDocument, set[str]]:
 
 
 def parse_exploration_seed(value: Any) -> int | None:
-    """Normalize TOML exploration_seed: ``\"auto\"`` / empty / None → None (auto)."""
+    """Normalize TOML exploration_seed: ``\"auto\"`` / empty / None → None (auto).
+
+    Anything else must be an integer seed. A mistyped value raises instead of
+    silently becoming auto, which would lose the fixed seed the user asked for.
+    """
     if value is None:
         return None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
+    if isinstance(value, int) and not isinstance(value, bool):
         return int(value)
-    if isinstance(value, float) and value == int(value):
+    if isinstance(value, float) and value.is_integer():
         return int(value)
-    s = str(value).strip().lower()
-    if s in {"", "auto", "none", "null"}:
-        return None
-    try:
-        return int(s)
-    except ValueError:
-        return None
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in {"", "auto", "none", "null"}:
+            return None
+        try:
+            return int(s)
+        except ValueError:
+            pass
+    raise ValueError(f'exploration_seed must be an integer or "auto", not {value!r}')
 
 
 def config_source_path(path: Path | None = None) -> Path:
