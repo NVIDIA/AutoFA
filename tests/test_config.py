@@ -327,6 +327,17 @@ def test_relative_skill_paths_resolve_beside_config(project, monkeypatch):
     assert len(snapshot_guidance(cfg)["skill_snapshots"]) == 2
 
 
+@pytest.mark.parametrize("key", ["skill_paths", "disabled_skill_paths"])
+@pytest.mark.parametrize("value", ['"extra.md"', '["extra.md", 3]', '[""]', "3"])
+def test_skill_path_settings_must_be_a_list_of_paths(project, monkeypatch, key, value):
+    root, _ = project
+    text = defaults.defaults_text().replace(f"\n{key} = []", f"\n{key} = {value}", 1)
+    (root / "autofa.toml").write_text(text)
+    monkeypatch.chdir(root)
+    with pytest.raises(ValueError, match=key):
+        config.load_config()
+
+
 def test_invalid_legacy_config_is_not_copied_or_silently_replaced(project):
     root, home = project
     legacy = home / ".autofa/config.toml"

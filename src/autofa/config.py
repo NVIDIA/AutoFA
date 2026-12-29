@@ -185,6 +185,15 @@ def validate_taxonomy_agentic_max_turns(value: int) -> int:
     return value
 
 
+def validate_skill_paths(value: object, name: str) -> list[str]:
+    """Require a list of nonblank path strings; a bare string iterates per character."""
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        raise ValueError(f"{name} must be a list of nonblank path strings")
+    return value
+
+
 @dataclass
 class Config:
     harness: str = default_field("harness")
@@ -718,7 +727,12 @@ def load_config(*, read_only: bool = False) -> Config:
     for key in ("skills_dir", "library_root"):
         if getattr(cfg, key):
             setattr(cfg, key, local_path(getattr(cfg, key)))
-    cfg.skill_paths = [local_path(raw) for raw in cfg.skill_paths]
+    cfg.skill_paths = [
+        local_path(raw) for raw in validate_skill_paths(cfg.skill_paths, "skill_paths")
+    ]
+    cfg.disabled_skill_paths = validate_skill_paths(
+        cfg.disabled_skill_paths, "disabled_skill_paths",
+    )
     cfg.detector_rubrics = {
         selector: local_path(raw) for selector, raw in cfg.detector_rubrics.items()
     }
