@@ -12,6 +12,7 @@ from autofa.core.library import FeatureFunction
 from autofa.mcp import tools_eval
 from autofa.metrics import claude_judge, final_review
 from autofa.metrics.final_validation_selection import (
+    _score_fingerprint,
     current_final_validation_skip,
     display_final_validation_skip,
     prepare_final_validation,
@@ -466,3 +467,15 @@ def test_changed_evidence_invalidates_displayed_skip(
     assert "Full validation skipped:" not in _render_card(fresh)
     refreshed = refresh_report_data(old_report, rt.library)
     assert "Full validation skipped:" not in _render_card(refreshed)
+
+
+def test_score_fingerprint_keeps_legacy_scores_without_bucket_rule_version():
+    legacy = {"evaluated": True, "bucket": "flagged", "recall": 0.5}
+    # The absent version must hash as it did before the key existed, so
+    # unaffected legacy skip receipts stay valid.
+    assert _score_fingerprint(legacy) == _score_fingerprint(
+        {**legacy, "bucket_rule_version": None}
+    )
+    assert _score_fingerprint(legacy) != _score_fingerprint(
+        {**legacy, "bucket_rule_version": 1}
+    )

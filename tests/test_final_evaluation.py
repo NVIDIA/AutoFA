@@ -445,6 +445,45 @@ def test_context_refresh_retries_unresolved_case_without_converting_it_to_a_nega
     assert fn.scores["evaluation_context"] == tools_eval._evaluation_context(rt)
 
 
+def test_refresh_rescores_legacy_float_zero_scores_under_current_context(
+    tmp_path, monkeypatch,
+):
+    numeric = FeatureFunction(
+        name="numeric_zero", description="Numeric zero", kind="python",
+        source="def detect(item):\n    return 0.0\n",
+    )
+    categorical = FeatureFunction(
+        name="categorical_zero", description="Categorical zero", kind="python",
+        source="def detect(item):\n    return '0.0'\n",
+    )
+    rt = _runtime(tmp_path, monkeypatch, sample=12, workers=1,
+                  functions=[numeric, categorical], n=60)
+    _forbid_judging(monkeypatch)
+    assert tools_eval.evaluate_functions(
+        names=[numeric.name, categorical.name], mode="full",
+    )["ok"]
+    for fn in (numeric, categorical):
+        # Simulate scores saved before bucket-rule versioning, then loaded.
+        fn.scores.pop("bucket_rule_version")
+        fn.scores["bucket"] = "0.0"
+        fn.scores["buckets"] = [{"bucket": "0.0", "n": 60}]
+        fn.scores = FeatureFunction.from_dict(deepcopy(fn.to_dict())).scores
+        assert fn.scores["evaluation_stale"] is True
+
+    result = refresh_evaluation_contexts(rt)
+
+    assert result["refreshed_names"] == [numeric.name, categorical.name]
+    assert {row["bucket"] for row in numeric.scores["buckets"]} == {"0"}
+    assert numeric.scores["bucket"] != "0.0"
+    assert categorical.scores["bucket"] == "0.0"
+    for fn in (numeric, categorical):
+        assert fn.scores["bucket_rule_version"] == BUCKET_RULE_VERSION
+        assert not fn.scores.get("evaluation_stale")
+        reloaded = FeatureFunction.from_dict(deepcopy(fn.to_dict()))
+        assert not reloaded.scores.get("evaluation_stale")
+    assert refresh_evaluation_contexts(rt)["refreshed_names"] == []
+
+
 def test_context_refresh_does_not_evaluate_candidates_without_saved_context(tmp_path, monkeypatch):
     rt, fn = _scored_runtime(tmp_path, monkeypatch)
     never_evaluated = FeatureFunction(
