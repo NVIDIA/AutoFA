@@ -16,7 +16,9 @@ Submit changes through pull requests to `main`, including maintainer changes.
 
 Pull requests for these changes are welcome without prior discussion:
 
-- Fixes for reproducible bugs, with a regression test.
+- Fixes for reproducible bugs, with a regression test, except bugs involving
+  how EvalRDL imports, normalizes, loads, or represents evaluation data (see
+  below).
 - Corrections and clarifications to documentation, examples, and error messages.
 - New or improved tests for existing behavior.
 
@@ -29,8 +31,11 @@ This includes, for example:
   of a metric.
 - Changes to detector execution limits, or to the Library server's network,
   authentication, or request-validation checks.
-- Changes to analysis prompts and skills, to the bundled evalrdl packages, or
-  large refactors.
+- Bug fixes or changes to EvalRDL import, normalization, or data loading in
+  `src/evalrdl_*` or `src/autofa/data/`, including workarounds in downstream
+  consumers (such as `src/autofa/data/evalrdl_efficiency.py`) for how EvalRDL
+  represents evaluation runs, traces, rollouts, or missing fields.
+- Changes to analysis prompts and skills, or large refactors.
 
 These changes are not accepted:
 
