@@ -219,6 +219,19 @@ def _bucket_key(pred: Any) -> str:
     return str(pred)
 
 
+def has_legacy_float_zero_bucket(scores: Mapping[str, Any]) -> bool:
+    """True for saved scores that may carry a pre-fix float-zero bucket."""
+    if scores.get("bucket_rule_version") == BUCKET_RULE_VERSION:
+        return False
+    labels = {scores.get("bucket")}
+    buckets = scores.get("buckets")
+    if isinstance(buckets, list):
+        labels.update(
+            row.get("bucket") for row in buckets if isinstance(row, Mapping)
+        )
+    return bool(labels & {"0.0", "-0.0"})
+
+
 def selected_bucket(scores: Mapping[str, Any]) -> tuple[Any, str]:
     """Resolve the selected operating point without treating its name as a wildcard.
 

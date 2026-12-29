@@ -54,6 +54,10 @@ _SCORE_KEYS = (
 
 def _score_fingerprint(scores: dict) -> str:
     values = {key: scores.get(key) for key in _SCORE_KEYS}
+    # Scores saved before bucket-rule versioning have no version to bind;
+    # hashing the absent key would invalidate their skip receipts.
+    if values["bucket_rule_version"] is None:
+        del values["bucket_rule_version"]
     # Claim projection may explicitly write False where the raw save omitted it.
     values["behavior_judgment_stale"] = bool(scores.get("behavior_judgment_stale"))
     return fingerprint(values)

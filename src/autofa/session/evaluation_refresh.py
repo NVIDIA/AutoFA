@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Recompute saved aggregates through normal evaluation when their context changes."""
+"""Recompute saved aggregates through normal evaluation when they go stale."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from typing import Any
 
 from autofa.defaults import setting_value
+from autofa.metrics.association import has_legacy_float_zero_bucket
 from autofa.ui.evaluation_progress import evaluation_progress
 from autofa.util.cancellation import check_cancelled
 
@@ -35,7 +36,8 @@ def refresh_evaluation_contexts(
 ) -> dict[str, Any]:
     """Refresh each previously scored scope, reusing ordinary prediction checkpoints.
 
-    Opaque legacy context hashes cannot prove current aggregate validity. Revisit
+    Opaque legacy context hashes cannot prove current aggregate validity, and
+    neither can a legacy float-zero bucket under a current context. Revisit
     the source using the evaluator instead of relabeling old scores. Its normal
     commit and cancellation behavior preserves recoverability on interruption.
     Missing contexts and never-evaluated candidates retain ordinary eligibility
@@ -56,7 +58,8 @@ def refresh_evaluation_contexts(
             raise RuntimeError(
                 "Cannot refresh saved evaluation: current source identity is unavailable.")
         scores = fn.scores or {}
-        if scores.get("evaluation_context") == context:
+        if (scores.get("evaluation_context") == context
+                and not has_legacy_float_zero_bucket(scores)):
             continue
         kwargs = {"names": [fn.name], "_finalizing": True}
         if scores.get("eval_mode") == "capped" and (

@@ -12,7 +12,7 @@ from typing import Any, Literal, get_args
 
 from autofa.core.dependencies import execution_bundle, review_source, validate_bundle
 from autofa.core.helpers import HelperLibrary
-from autofa.metrics.association import BUCKET_RULE_VERSION
+from autofa.metrics.association import has_legacy_float_zero_bucket
 from autofa.session.review_evidence import (
     empty_history,
     function_review_history,
@@ -222,17 +222,7 @@ def _mark_legacy_float_zero_scores_stale(scores: dict[str, Any]) -> dict[str, An
     scoring stamps the bucket-rule version, so a categorical "0.0" that
     survives rescoring is not marked stale again on the next load.
     """
-    if not isinstance(scores, dict):
-        return scores
-    if scores.get("bucket_rule_version") == BUCKET_RULE_VERSION:
-        return scores
-    labels = {scores.get("bucket")}
-    buckets = scores.get("buckets")
-    if isinstance(buckets, list):
-        labels.update(
-            row.get("bucket") for row in buckets if isinstance(row, dict)
-        )
-    if not labels & {"0.0", "-0.0"}:
+    if not isinstance(scores, dict) or not has_legacy_float_zero_bucket(scores):
         return scores
     return {**scores, "evaluation_stale": True}
 
