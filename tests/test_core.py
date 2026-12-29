@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from autofa.core.dependencies import build_bundle, execution_bundle
@@ -130,6 +132,23 @@ def test_contingency_recall_unavailable_when_no_failures_evaluated():
 
     s = contingency(0, 0, 0, 0)  # nothing evaluated
     assert s["recall"] is None and s["fpr"] is None and s["specificity"] is None
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [(5, 1111, 0, 1116), (61, 1111, 40, 1132)],
+)
+def test_fisher_exact_pvalue_is_symmetric_under_row_swaps(cells):
+    a, b, c, d = cells
+    assert contingency(a, b, c, d)["fisher_p"] == contingency(c, d, a, b)["fisher_p"]
+
+
+def test_fisher_exact_includes_the_equal_probability_tail():
+    # Five failures, all in one of two equally sized groups: the equally
+    # probable table with all five in the other group belongs in the sum.
+    expected = 2 * math.comb(1116, 5) / math.comb(2232, 5)
+    for cells in [(5, 1111, 0, 1116), (0, 1116, 5, 1111)]:
+        assert contingency(*cells)["fisher_p"] == pytest.approx(expected)
 
 
 def test_contingency_two_class_precision_value_is_unchanged():
