@@ -818,6 +818,34 @@ def test_source_license_fields_keep_recorded_taxonomy_hashes(tmp_path: Path, pat
     assert data["taxonomy_source"]["license"] == "CC-BY-4.0"
 
 
+def test_critical_event_shows_the_event_number_for_every_reference_shape() -> None:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to render the critical event")
+    lines = report.HTML.splitlines()
+    harness = "\n".join([
+        "const lead = c => c, picks = () => [];",
+        *(next(line for line in lines if line.startswith(prefix))
+          for prefix in ("const esc=", "const trunc=", "const eventLabel=", "function localized(",
+                         "const criticalRef=")),
+        "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(event_ref => {",
+        "  const c = {critical_event: {event_ref, failure: ''}};",
+        "  return [localized(c), criticalRef(c), criticalRef({...c, critical_event_url: '/t'})];",
+        "})));",
+    ])
+    references = [2, {"event_idx": 2, "lane": ""}, {"event_ref": 0},
+                  {"event_idx": 4, "lane": "model_call"}, None, {"lane": ""}]
+
+    rendered = json.loads(subprocess.check_output(
+        [node, "-e", harness, json.dumps(references)], text=True))
+
+    labels = ["Event 2", "Event 2", "Event 0", "Event model_call:4", "Unknown", "Unknown"]
+    for (summary, inspector, linked), label in zip(rendered, labels, strict=True):
+        assert summary.startswith(f"<b>{label}</b>")
+        assert inspector == label
+        assert f">{label} ↗</a>" in linked
+
+
 def test_taxonomy_attribution_marks_the_adaptation_and_links_the_license() -> None:
     node = shutil.which("node")
     if not node:

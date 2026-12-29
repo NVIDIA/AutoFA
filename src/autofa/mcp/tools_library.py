@@ -1331,7 +1331,12 @@ def library_load(path: str) -> dict[str, Any]:
     if not p.exists():
         return err(f"not found: {p}")
     data = json.loads(p.read_text(encoding="utf-8"))
-    if "aliases" in data and "revisions" in data and "functions" not in data:
+    if (
+        isinstance(data, dict)
+        and "aliases" in data
+        and "revisions" in data
+        and "functions" not in data
+    ):
         loaded_helpers = HelperLibrary.from_dict(data)
         with cancellation_guard(), rt._library_lock:
             staged = deepcopy(rt.library)

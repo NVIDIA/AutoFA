@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,7 @@ def load_gym_metadata(dir_path: Path) -> dict[str, Any]:
 def _cache_key(inputs: list[Path], meta_path: Path | None) -> str:
     h = hashlib.sha1()
     # Bump when conversion semantics change so stale flattened parquets rebuild.
-    h.update(b"v7-gym-native-task-identity\n")
+    h.update(b"v8-gym-all-record-columns\n")
     for p in sorted(inputs, key=lambda x: str(x)):
         st = p.stat()
         h.update(str(p.resolve()).encode())
@@ -142,12 +143,21 @@ def materialize_gym(path: Path | str, *, force: bool = False) -> Path:
         raise ValueError(f"no rows converted from {path}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    table = pa.Table.from_pylist(rows)
+    # Table.from_pylist reads column names from the first row only, but parsed
+    # records have no input_json and raw ones do.
+    names = dict.fromkeys(name for row in rows for name in row)
+    table = pa.table({name: [row.get(name) for row in rows] for name in names})
     # Ensure stable column order
     present = [c for c in CANONICAL_COLUMNS if c in table.column_names]
     extra = [c for c in table.column_names if c not in present]
     table = table.select(present + extra)
-    pq.write_table(table, out_parquet)
+    # The cache check above trusts any existing file, so publish only a complete one.
+    temporary = out_dir / f".{out_parquet.name}.{os.urandom(8).hex()}.partial"
+    try:
+        pq.write_table(table, temporary)
+        temporary.replace(out_parquet)
+    finally:
+        temporary.unlink(missing_ok=True)
     (out_dir / "source.json").write_text(
         json.dumps(
             {
