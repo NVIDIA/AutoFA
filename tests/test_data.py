@@ -221,6 +221,97 @@ def test_identity_index_error_names_the_file_and_item(tmp_path: Path):
     assert isinstance(excinfo.value.__cause__, ValueError)
 
 
+def test_identity_index_rejects_unreadable_shard(tmp_path: Path, monkeypatch):
+    from autofa.data import row_index
+
+    def write(path: Path, prefix: str, correct: bool) -> None:
+        pq.write_table(pa.Table.from_pylist([
+            {"model_id": "m", "benchmark": "b", "problem_id": f"{prefix}{i}",
+             "run_idx": 0, "is_correct": correct, "response_text": "x" * 60}
+            for i in range(2)
+        ]), path)
+
+    passes = tmp_path / "passes.parquet"
+    fails = tmp_path / "fails.parquet"
+    write(passes, "p", True)
+    write(fails, "f", False)
+    original = pq.ParquetFile
+    failed_once = False
+
+    def flaky(path, *args, **kwargs):
+        nonlocal failed_once
+        if str(path).endswith("fails.parquet") and not failed_once:
+            failed_once = True
+            raise OSError("transient read failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(row_index.pq, "ParquetFile", flaky)
+    with pytest.raises(OSError, match="transient read failure"):
+        Dataset(parquet_paths=[passes, fails]).identity_index()
+    assert not (tmp_path / "passes.autofa_id_index.json").exists()
+
+    monkeypatch.setattr(row_index.pq, "ParquetFile", original)
+    index = Dataset(parquet_paths=[passes, fails]).identity_index()
+    assert len(index.rows) == 4
+    assert sum(row.is_correct is False for row in index.rows) == 2
+
+
+def test_iter_batches_rejects_unreadable_shard(tmp_path: Path, monkeypatch):
+    passes = tmp_path / "passes.parquet"
+    fails = tmp_path / "fails.parquet"
+    for path, correct in ((passes, True), (fails, False)):
+        pq.write_table(pa.Table.from_pylist([
+            {"model_id": "m", "benchmark": "b", "problem_id": f"{path.stem}{i}",
+             "run_idx": 0, "is_correct": correct, "response_text": "x" * 60}
+            for i in range(2)
+        ]), path)
+    original = pq.ParquetFile
+    opens = 0
+
+    def flaky(path, *args, **kwargs):
+        # Column resolution opens every shard first; fail only the streaming
+        # open, so the shard turns unreadable after resolution succeeds.
+        nonlocal opens
+        if str(path).endswith("fails.parquet"):
+            opens += 1
+            if opens > 1:
+                raise OSError("transient read failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(store.pq, "ParquetFile", flaky)
+    with pytest.raises(OSError, match="transient read failure"):
+        list(Dataset(parquet_paths=[passes, fails]).iter_batches())
+
+
+def test_sample_items_rejects_unreadable_shard(tmp_path: Path, monkeypatch):
+    passes = tmp_path / "passes.parquet"
+    fails = tmp_path / "fails.parquet"
+    pq.write_table(pa.Table.from_pylist([
+        {"model_id": "m", "benchmark": "b", "problem_id": f"p{i}",
+         "run_idx": 0, "is_correct": True, "response_text": "x" * 60}
+        for i in range(2001)
+    ]), passes)
+    pq.write_table(pa.Table.from_pylist([
+        {"model_id": "m", "benchmark": "b", "problem_id": f"f{i}",
+         "run_idx": 0, "is_correct": False, "response_text": "x" * 60}
+        for i in range(2)
+    ]), fails)
+    original = pq.ParquetFile
+    failed_once = False
+
+    def flaky(path, *args, **kwargs):
+        nonlocal failed_once
+        if str(path).endswith("fails.parquet") and not failed_once:
+            failed_once = True
+            raise OSError("transient read failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(store.pq, "ParquetFile", flaky)
+    with pytest.raises(OSError, match="transient read failure"):
+        sample_items(Dataset(parquet_paths=[passes, fails]),
+                     n_fail=2, n_pass=2, max_total=4)
+
+
 def test_iter_batches_and_peek_chunk_apply_the_benchmark_filter(tmp_path: Path):
     path = tmp_path / "tiny.parquet"
     _write_tiny_parquet(path, n=25)
