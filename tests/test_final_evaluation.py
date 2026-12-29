@@ -22,6 +22,7 @@ from autofa.core.sandbox import DetectorAbstained
 from autofa.data.source_errors import SourceDataError
 from autofa.mcp import tools_eval
 from autofa.mcp.tools_eval import _evaluation_context
+from autofa.metrics.association import BUCKET_RULE_VERSION
 from autofa.metrics.claim_contract import claim_hash
 from autofa.metrics.detector_checkpoints import DETECTOR_EXECUTION_VERSION, DetectorCheckpoints
 from autofa.session.evaluation_refresh import refresh_evaluation_contexts
@@ -206,6 +207,9 @@ def test_final_scoring_refreshes_only_outdated_llm_execution_censuses(
     _forbid_judging(monkeypatch)
     assert tools_eval.final_evaluate_functions()["ok"]
     assert llm.scores["evaluation_execution_version"] == DETECTOR_EXECUTION_VERSION
+    # Bucket rules version every detector, not only LLM-backed execution.
+    assert llm.scores["bucket_rule_version"] == BUCKET_RULE_VERSION
+    assert python.scores["bucket_rule_version"] == BUCKET_RULE_VERSION
     llm.scores["evaluation_execution_version"] = stored_version
     # Old deterministic censuses remain current; only LLM-backed execution changed.
     python.scores["evaluation_execution_version"] = 4

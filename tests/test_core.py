@@ -583,6 +583,47 @@ def test_library_load_marks_legacy_pass_only_rates_unavailable():
     assert fn.scores == no_cells
 
 
+def test_library_load_marks_legacy_float_zero_scores_stale():
+    """Scores saved before float zero joined the negative bucket can carry
+    a fire-side "0.0" primary bucket. The label alone cannot prove whether
+    it was numeric zero or a categorical string, so loading marks the
+    evaluation stale for one rescore instead of rewriting the bucket."""
+    for label in ("0.0", "-0.0"):
+        legacy = {
+            "evaluated": True, "bucket": label,
+            "buckets": [{"bucket": label, "n": 4}],
+        }
+        fn = FeatureFunction.from_dict({
+            "name": "legacy_float_zero", "description": "d",
+            "source": CONTENT_ONLY, "scores": dict(legacy),
+        })
+        assert fn.scores["evaluation_stale"] is True
+        assert fn.scores["bucket"] == label
+
+    # Current scoring stamps the bucket-rule version, so a categorical
+    # "0.0" that survives rescoring stays reusable on the next load.
+    current = {
+        "evaluated": True, "bucket": "0.0", "bucket_rule_version": 1,
+        "buckets": [{"bucket": "0.0", "n": 4}],
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "categorical_zero", "description": "d",
+        "source": CONTENT_ONLY, "scores": dict(current),
+    })
+    assert fn.scores == current
+
+    # Saved scores without a float-zero bucket load unchanged.
+    ordinary = {
+        "evaluated": True, "bucket": "flagged",
+        "buckets": [{"bucket": "flagged", "n": 2}, {"bucket": "0", "n": 2}],
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "ordinary", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(ordinary),
+    })
+    assert fn.scores == ordinary
+
+
 def test_pareto_front_keeps_non_dominated_points():
     front = pareto_front([(0.9, 0.1, 0.5), (0.5, 0.9, 0.5), (0.4, 0.05, 0.2)])
     assert front == [(0.9, 0.1, 0.5), (0.5, 0.9, 0.5)]
