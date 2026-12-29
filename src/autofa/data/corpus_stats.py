@@ -85,6 +85,10 @@ def contrastive_corpus_stats(
     Lift for a feature f is ``P(fail|f) / P(fail)``. Values >1 mean the feature
     is enriched in failures. These stats suggest WHERE to look — not the detector
     itself (high-lift tokens piped into a regex are shallow proxies).
+
+    The length of a trajectory that does not parse is unknown, so ``steps`` leaves it out:
+    ``n_fail`` and ``n_pass`` there count the trajectories behind each mean, and the mean
+    is ``None`` when there are none.
     """
     items_list = list(items)
     n = len(items_list)
@@ -126,8 +130,6 @@ def contrastive_corpus_stats(
                         sig = _normalize_error(m)
                         if len(sig) >= 8:
                             (err_fail if fail else err_pass)[sig] += 1
-        else:
-            (step_fail if fail else step_pass).append(0)
 
     def _lift(n_f: int, n_p: int) -> float | None:
         total = n_f + n_p
@@ -173,8 +175,10 @@ def contrastive_corpus_stats(
         "n_parsed": parsed,
         "base_fail_rate": round(base, 4),
         "steps": {
-            "mean_fail": _mean(step_fail),
-            "mean_pass": _mean(step_pass),
+            "mean_fail": _mean(step_fail) if step_fail else None,
+            "mean_pass": _mean(step_pass) if step_pass else None,
+            "n_fail": len(step_fail),
+            "n_pass": len(step_pass),
         },
         "tools": tools_out[:40],
         "surfaces": surfaces_out,

@@ -564,6 +564,36 @@ def claim_without_evidence(item, llm_client=None):
     assert run_detector(source, {"response_text": _atif_blob(_FIX_STEPS)}, llm=NullLLM()) is True
 
 
+def _corpus_steps(failed, passed):
+    """The step summary of failed and passed runs with these lengths; None does not parse."""
+    def run(n_steps):
+        if n_steps is None:
+            return json.dumps({"events": [{"type": "tool", "name": "bash"}], "tool_calls": []})
+        return json.dumps({"steps": [{"source": "agent", "message": "ok"}] * n_steps})
+
+    return contrastive_corpus_stats([
+        {"response_text": run(n_steps), "is_correct": is_correct}
+        for is_correct, lengths in ((False, failed), (True, passed)) for n_steps in lengths
+    ])["steps"]
+
+
+def test_corpus_step_means_leave_out_runs_that_do_not_parse():
+    # Failed runs take 40 steps and passed runs 30. Counting the five unparsed failures as
+    # 0 steps would average 20 and make failures look shorter than passes.
+    assert _corpus_steps([40] * 5 + [None] * 5, [30] * 10) == {
+        "mean_fail": 40.0, "mean_pass": 30.0, "n_fail": 5, "n_pass": 10,
+    }
+    assert _corpus_steps([40] * 10, [30] * 5 + [None] * 5) == {
+        "mean_fail": 40.0, "mean_pass": 30.0, "n_fail": 10, "n_pass": 5,
+    }
+
+
+def test_corpus_step_mean_is_unknown_when_no_run_of_that_outcome_parses():
+    assert _corpus_steps([None] * 3, [10, 20]) == {
+        "mean_fail": None, "mean_pass": 15.0, "n_fail": 0, "n_pass": 2,
+    }
+
+
 def test_parse_coverage_records_critical_on_unknown_dialect(monkeypatch):
     monkeypatch.setattr("autofa.diagnostics._DIAGNOSTICS", Diagnostics())
     # Structured-looking (has "tool_calls") but neither an ATIF nor a steps envelope.
