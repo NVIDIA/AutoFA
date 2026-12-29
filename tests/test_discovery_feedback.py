@@ -269,6 +269,28 @@ def test_incomplete_review_preserves_its_actual_measured_adherence_aggregate():
     assert (adherence["current"], adherence["met"]) == (.67, False)
 
 
+@pytest.mark.parametrize("changes", [
+    {"behavior_n_errors": 1},
+    {"behavior_n_review_incomplete": 1},
+    {"behavior_verdicts": [{"verdict": "error"}]},
+    {"behavior_verdicts": [{"processing_status": "error"}]},
+    {"behavior_verdicts": [{"completion_status": "needs_evidence_review"}]},
+])
+@pytest.mark.parametrize("target", [None, "GOOD", "OK"])
+def test_processing_pending_review_does_not_meet_grade_target(changes, target):
+    scores = _function("pending_review", .3).scores
+    scores.update(changes)
+    result = grade_gap_for_scores(scores, target_grade=target)
+    adherence = _gap_dimensions(result)["behavior_purity"]
+    assert result["current_grade"] == "UNSCORED"
+    assert result["target_met"] is False
+    assert result["bottlenecks"] == ["behavior_purity"]
+    assert adherence["current"] is None and adherence["met"] is None
+    assert adherence["status"] == "unavailable"
+    assert "already met" not in result["summary"]
+    assert "resume the frozen review" in adherence["next_steps"][0]
+
+
 def test_historical_adherence_cannot_clear_the_current_review_requirement_for_good():
     scores = _function("historical_review", .04).scores
     scores.pop("judge_contract_version")
