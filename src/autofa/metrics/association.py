@@ -71,12 +71,14 @@ def fisher_exact_pvalue(a: int, b: int, c: int, d: int) -> float:
         return 1.0
 
     log_obs = log_p(a)
-    # Two-sided: sum mass of tables at least as extreme as observed.
-    total = 0.0
-    for k in range(lo, hi + 1):
-        lp = log_p(k)
-        if lp <= log_obs + 1e-12:
-            total += math.exp(lp)
+    # Two-sided: sum mass of tables at least as extreme as observed. fsum
+    # rounds the exact sum once, so the total does not depend on the order
+    # the tables are visited in, which reverses under a row swap.
+    total = math.fsum(
+        math.exp(lp)
+        for k in range(lo, hi + 1)
+        if (lp := log_p(k)) <= log_obs + 1e-12
+    )
     return float(min(1.0, max(0.0, total)))
 
 
