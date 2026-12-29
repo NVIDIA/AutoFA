@@ -144,6 +144,9 @@ Results persist under `~/.autofa/`.
 
 ## Documentation
 
+AI agents can start from [llms.txt](https://nvidia.github.io/AutoFA/llms.txt), an index of
+these guides in plain Markdown.
+
 | Topic | Guide |
 |---|---|
 | Terms used throughout AutoFA | [Glossary](https://github.com/NVIDIA/AutoFA/blob/main/docs/glossary.md) |

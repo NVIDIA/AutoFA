@@ -1,0 +1,70 @@
+# AutoFA
+
+> AutoFA is an open-source NVIDIA toolkit for failure analysis of AI agents and LLM evaluations. It reads completed evaluation runs and explains why rollouts failed, combining bottom-up failure discovery with top-down taxonomy classification.
+
+AutoFA is a research preview and is not ready for production use. AI agents produce its findings, so review them before acting on them.
+
+- **Use it to** find the root causes of failed agent rollouts, separate model faults from harness faults, write reusable Python detectors for recurring failure modes, or flag cheating (reward hacking) in benchmark runs.
+- **It does not** launch evaluations. It analyzes runs that have already finished.
+- **Inputs:** local NeMo Gym and Harbor run folders, or runs on an EvalRDL remote server.
+- **Requirements:** `uv` and a signed-in Claude Code or Codex CLI. LLM judges and LLM detectors also need an OpenAI-compatible endpoint.
+- **Data handling:** AutoFA sends selected trace content to the model providers the user configures.
+
+### Setup
+
+AutoFA runs from a repository checkout:
+
+```sh
+git clone https://github.com/NVIDIA/AutoFA.git
+cd AutoFA
+```
+
+If the user asked you to set up or use AutoFA, follow `AGENTS.md` in the checkout. To install it by hand instead:
+
+```sh
+uv sync --python 3.12 --inexact
+uv run --no-sync autofa --help
+```
+
+Run the commands listed below from the checkout with the prefix `uv run --no-sync`.
+
+## Start here
+
+- [README](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/README.md): what AutoFA does, quick start, workflows and known limitations
+- [AGENTS.md](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/AGENTS.md): instructions for a coding agent that is asked to set up or use AutoFA
+- [Agent setup](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/agent-setup.md): install AutoFA, register the driver skill and check the installation
+- [Driver skill](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/agent-skills/autofa-driver/SKILL.md): how a coding agent configures, launches, monitors and explains analyses
+- [Tutorial](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/eval_data/README.md): run AutoFA on the example rollouts in the repository, with ready-made reports
+
+## Workflows
+
+- [Failure discovery and batch runs](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/workflows.md): find recurring failure modes nobody listed in advance (`autofa run`)
+- [Taxonomy classification](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/taxonomy-classification.md): give each failed rollout one failure mode from a fixed taxonomy (`autofa classify`)
+- [Preflight cheating check](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/cheating-check.md): flag rollouts where the agent gamed the evaluation (`autofa preflight cheating`)
+- [Rubric detection](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/modular-detectors.md): measure whether a specific behavior is visible in each trace (`autofa detect`)
+- [Efficiency metrics](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/efficiency.md): compare tokens, context, turns, tool use and cost between correct and incorrect rollouts
+
+## Inputs and results
+
+- [Datasets and rollout selection](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/datasets.md): supported sources, and how to filter and sample rollouts
+- [Local imports and traces](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/local-traces.md): import NeMo Gym and Harbor runs and open their traces
+- [Failure library](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/library.md): browse, save, publish and reuse detectors and reports
+- [Detectors](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/detectors.md): the Python detector contract, and how detectors are validated and repaired
+- [Detector metrics](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/metrics.md): what each detector score means
+
+## Configuration and cost
+
+- [Configuration](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/configuration.md): credentials, harness selection and `autofa.toml` settings
+- [LLM endpoints](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/llm-endpoints.md): choose models and endpoints for discovery, detectors and judges
+- [Usage and cost accounting](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/usage-accounting.md): track the tokens and spend of failure discovery
+- [Security policy](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/SECURITY.md): Library server access, detector execution limits and vulnerability reporting
+
+## Optional
+
+- [Glossary](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/glossary.md): the terms used in AutoFA's documentation and interface
+- [Driver supervision](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/driver-supervision.md): monitor, steer and stop long analyses through the driver
+- [Artifact inspection dependencies](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/docs/artifact-dependencies.md): optional readers for Office files, audio and video
+- [Example report](https://nvidia.github.io/AutoFA/dashboard/super.html): interactive HTML taxonomy report, best opened in a browser
+- [Launch post](https://huggingface.co/blog/nvidia/autofa): motivation, evaluation results and their caveats
+- [Contributing](https://raw.githubusercontent.com/NVIDIA/AutoFA/main/CONTRIBUTING.md): contribution scope, development setup and quality gates
+- [Releases](https://github.com/NVIDIA/AutoFA/releases): release notes
