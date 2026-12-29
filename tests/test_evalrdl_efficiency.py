@@ -395,7 +395,8 @@ def test_even_sized_groups_interpolate_their_median_and_quartiles(tmp_path) -> N
     assert metric["fail"]["median"] == 7
 
 
-def test_report_summary_compares_the_medians_shown_in_its_charts(tmp_path) -> None:
+def test_report_summary_compares_the_medians_shown_in_its_charts(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path / "autofa-home"))
     # Half of the correct rollouts are short and half are long, so their median is 2,000.
     _table(tmp_path, "rollouts", task_id=[f"task-{index}" for index in range(40)],
            reward=[1.0] * 20 + [0.0] * 20,
