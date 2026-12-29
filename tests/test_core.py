@@ -136,7 +136,13 @@ def test_contingency_recall_unavailable_when_no_failures_evaluated():
 
 @pytest.mark.parametrize(
     "cells",
-    [(5, 1111, 0, 1116), (61, 1111, 40, 1132)],
+    [
+        (5, 1111, 0, 1116),
+        (61, 1111, 40, 1132),
+        # Unequal rows visit the same masses in reverse order when swapped;
+        # plain summation differed in the last bit for this table.
+        (2, 241, 11, 647),
+    ],
 )
 def test_fisher_exact_pvalue_is_symmetric_under_row_swaps(cells):
     a, b, c, d = cells
