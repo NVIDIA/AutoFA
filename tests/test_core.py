@@ -359,10 +359,27 @@ def test_pick_primary_bucket_categorical_skips_ok_pass():
     assert (primary["bucket"], primary["precision"]) == ("abandoned_plan", pytest.approx(1.0))
 
 
-@pytest.mark.parametrize("negative", [False, "ok", None])
+@pytest.mark.parametrize("negative", [False, "ok", None, 0, 0.0, -0.0])
 def test_pick_primary_bucket_does_not_promote_only_negative_predictions(negative):
     buckets = _bucket_rows([negative] * 4, [False, False, True, True])
     assert pick_primary_bucket(buckets) is None
+
+
+def test_numeric_zero_predictions_share_one_negative_bucket():
+    buckets = _bucket_rows([0, 0.0, -0.0], [False, True, True])
+    assert [(row["bucket"], row["n"]) for row in buckets] == [("0", 3)]
+    assert pick_primary_bucket(buckets) is None
+
+    # A categorical string label keeps its exact text and fire-side meaning.
+    buckets = _bucket_rows(["0.0"] * 2, [False, True])
+    assert [row["bucket"] for row in buckets] == ["0.0"]
+
+
+def test_pick_primary_bucket_keeps_positive_label_beside_float_zero():
+    preds = [0.0] * 4 + ["flagged"] * 2
+    labels = [False, False, True, True, False, True]
+    primary = pick_primary_bucket(_bucket_rows(preds, labels))
+    assert primary["bucket"] == "flagged"
 
 
 def test_truthy_bucket_selection_matches_boolean_fires():
