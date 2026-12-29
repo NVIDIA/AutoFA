@@ -108,10 +108,12 @@ def merge_expanded_review(original: dict, additional: dict) -> dict:
     # Specificity is scored over completed (yes/no) reviews only, and a
     # completed review can still lack a valid score, so weight each side by
     # the number of scores in its batch mean, not by judged rows.
-    specifics = [(value.get("behavior_specificity"),
-                  specificity_score_count(value, value.get("verdicts") or []))
-                 for value in (original, additional)
-                 if type(value.get("behavior_specificity")) in (int, float)]
+    specifics: list[tuple[int | float, int]] = []
+    for value in (original, additional):
+        score = value.get("behavior_specificity")
+        if type(score) is int or type(score) is float:
+            specifics.append(
+                (score, specificity_score_count(value, value.get("verdicts") or [])))
     if specifics and sum(weight for _, weight in specifics):
         result["behavior_specificity"] = (
             sum(score * weight for score, weight in specifics)
