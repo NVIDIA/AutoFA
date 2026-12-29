@@ -201,6 +201,12 @@ def truthy_bucket(value: Any) -> bool:
     return not is_negative_bucket_label(value)
 
 
+# Version 1 canonicalises float zero into the negative "0" bucket. Saved
+# scores without this version predate that rule, so a stored "0.0" bucket
+# cannot be told apart from a categorical string label on load.
+BUCKET_RULE_VERSION = 1
+
+
 def _bucket_key(pred: Any) -> str:
     """Bucket label for a detector prediction.
 

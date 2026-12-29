@@ -12,6 +12,7 @@ from typing import Any, Literal, get_args
 
 from autofa.core.dependencies import execution_bundle, review_source, validate_bundle
 from autofa.core.helpers import HelperLibrary
+from autofa.metrics.association import BUCKET_RULE_VERSION
 from autofa.session.review_evidence import (
     empty_history,
     function_review_history,
@@ -66,7 +67,9 @@ class FeatureFunction:
     def from_dict(cls, data: dict[str, Any]) -> FeatureFunction:
         known = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         fn = cls(**{k: v for k, v in data.items() if k in known})
-        fn.scores = _unavailable_legacy_rates(fn.scores)
+        fn.scores = _mark_legacy_float_zero_scores_stale(
+            _unavailable_legacy_rates(fn.scores)
+        )
         if bundle := execution_bundle(fn):
             validate_bundle(bundle, source=fn.source)
         return fn
@@ -205,6 +208,33 @@ def _unavailable_legacy_rates(scores: dict[str, Any]) -> dict[str, Any]:
         if migrated.get(key) == 0.0:
             migrated[key] = None
     return migrated
+
+
+def _mark_legacy_float_zero_scores_stale(scores: dict[str, Any]) -> dict[str, Any]:
+    """Mark pre-fix float-zero scores stale so they are rescored, not reused.
+
+    Scoring before the bucket-rule version stored numeric 0.0 predictions
+    under a fire-side "0.0" bucket. A saved "0.0" label alone cannot prove
+    whether it was numeric zero or a categorical string, and current
+    scoring keeps the string label, so the stored buckets cannot be
+    rewritten safely. Marking the evaluation stale makes the reuse,
+    final-census and final-selection checks rescore it once; current
+    scoring stamps the bucket-rule version, so a categorical "0.0" that
+    survives rescoring is not marked stale again on the next load.
+    """
+    if not isinstance(scores, dict):
+        return scores
+    if scores.get("bucket_rule_version") == BUCKET_RULE_VERSION:
+        return scores
+    labels = {scores.get("bucket")}
+    buckets = scores.get("buckets")
+    if isinstance(buckets, list):
+        labels.update(
+            row.get("bucket") for row in buckets if isinstance(row, dict)
+        )
+    if not labels & {"0.0", "-0.0"}:
+        return scores
+    return {**scores, "evaluation_stale": True}
 
 
 def _safe_segment(s: str) -> str:

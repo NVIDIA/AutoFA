@@ -1407,6 +1407,7 @@ def _evaluate_streaming(  # noqa: C901
     every row (weight 1) so saved metrics are exact census counts.
     """
     from autofa.metrics.association import (
+        BUCKET_RULE_VERSION,
         StreamingBucketAccumulator,
         pick_primary_bucket,
         truthy_bucket,
@@ -2007,6 +2008,7 @@ def _evaluate_streaming(  # noqa: C901
             scores["abstention_bounds"] = acc.abstention_bounds(scores)
         scores["parent_errors"] = parent_errors
         scores["buckets"] = buckets
+        scores["bucket_rule_version"] = BUCKET_RULE_VERSION
         scores["evaluated"] = True
         scores["evaluation_run_id"] = rt.run.run_id
         scores["evaluation_context"] = _evaluation_context(rt)
