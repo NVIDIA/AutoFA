@@ -134,6 +134,22 @@ def test_a_run_uuid_and_its_run_id_select_the_same_cohort(where) -> None:
     assert Cohort.from_json(saved).id == by_uuid.id
 
 
+@pytest.mark.parametrize(
+    ("api_runs", "kwargs"),
+    [
+        (["alias", CANON_UUID], {}),
+        (["canon", "canon"], {}),
+        (["alias", CANON_UUID], {"where": "reward <= 0"}),
+        (["alias", CANON_UUID], {"limit": 1}),
+        (["alias", CANON_UUID], {"runs_where": "model = 'other'"}),
+    ],
+    ids=["alias_and_uuid", "same_run_twice", "filtered", "limit", "runs_where"],
+)
+def test_selecting_the_same_run_twice_is_rejected(api_runs, kwargs) -> None:
+    with pytest.raises(DataApiError, match="selected more than once"):
+        select_cohort(api_runs=api_runs, api=FakeApi([]), **kwargs)
+
+
 def test_run_without_a_catalog_uuid_falls_back_to_run_id() -> None:
     api = FakeApi([[_row("t1", 0)]], run_uuids={})
     cohort = select_cohort(where="reward <= 0", api_runs=["alias"], api=api)

@@ -378,6 +378,8 @@ def _remote_runs(
     The catalog accepts a run uuid or run_id; the rows keep the canonical run_id.
     """
     explicit = [_catalog_identity(api.get_run(run), run) for run in runs]
+    if len({run_id for run_id, _ in explicit}) != len(explicit):
+        raise DataApiError("The same run was selected more than once")
     if explicit and not run_filter:
         return explicit
     clauses = ["run_id IS NOT NULL"]
