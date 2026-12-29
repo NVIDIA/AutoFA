@@ -38,6 +38,9 @@ def wilson_interval(successes: float, n: float, *, z: float = Z_95) -> tuple[flo
 def _log_comb(n: int, k: int) -> float:
     if k < 0 or k > n:
         return float("-inf")
+    # C(n, k) == C(n, n - k): use the smaller side so complementary tables
+    # get identical arithmetic instead of differing by lgamma rounding.
+    k = min(k, n - k)
     return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
 
 
