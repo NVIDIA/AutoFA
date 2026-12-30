@@ -240,6 +240,42 @@ def test_report_preserves_zero_failures_and_unknown_counts():
     assert empty["meta"]["n_failures"] is None
 
 
+def test_report_header_keeps_unknown_failure_count_unknown():
+    # Sampled scores whose failing stratum was never read know the frame
+    # size but not the failure count; the header must not invent zero.
+    lib = _sample_lib()
+    lib.functions[0].scores.update(
+        metrics_scope="unrepresented_strata", sample_frame_n=1000,
+        n_items=900., a=0., b=900., c=0., d=0., recall=None,
+    )
+    meta = build_data(lib)["meta"]
+    assert meta["n_items"] == 1000
+    assert meta["n_failures"] is None
+    assert meta["base_fail_rate"] is None
+    # Legacy partial scores with a cohort size but no contingency cells
+    # likewise have an unknown failure count, not zero.
+    legacy = _sample_lib()
+    legacy.functions[0].scores = {"n_items": 100, "n_fail_caught": 0, "recall": 0}
+    meta = build_data(legacy)["meta"]
+    assert meta["n_items"] == 100
+    assert meta["n_failures"] is None
+    assert meta["base_fail_rate"] is None
+    # A second detector with real contingency evidence still supplies the
+    # count alongside an unrepresented-strata score.
+    mixed = _sample_lib()
+    mixed.functions[0].scores.update(
+        metrics_scope="unrepresented_strata", sample_frame_n=1000,
+        a=0., c=0., recall=None,
+    )
+    other = deepcopy(mixed.functions[0])
+    other.name = "other_detector"
+    other.scores = {"n_items": 1000, "a": 30, "c": 20}
+    mixed.functions.append(other)
+    meta = build_data(mixed)["meta"]
+    assert meta["n_failures"] == 50
+    assert meta["base_fail_rate"] == 0.05
+
+
 def test_missing_population_stratum_never_reconstructs_rates_in_report_details():
     library = _sample_lib()
     library.functions[0].scores = {

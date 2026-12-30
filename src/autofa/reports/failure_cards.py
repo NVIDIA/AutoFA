@@ -293,7 +293,9 @@ def build_data(
     ranked = [{**fn, "ranking": function_ranking_eligibility(fn, REPORT_AXES)} for fn in raw]
 
     n_items = 0
-    n_failures = 0
+    # Unknown until some score actually evidences a failure count; a
+    # measured zero (a=0, c=0) must stay distinguishable from no evidence.
+    n_failures: int | None = None
     for fn in ranked:
         s = fn.get("scores") or {}
         if s.get("metrics_scope") == "resolved_items":
@@ -308,16 +310,21 @@ def build_data(
             n_items = max(n_items, int(round(float(frame))))
         elif ni is not None:
             n_items = max(n_items, int(round(float(ni))))
+        if s.get("metrics_scope") == "unrepresented_strata":
+            # A populated stratum was never read, so population rates are
+            # unavailable: the frame size above is trustworthy, but cells
+            # estimated without every stratum are not a failure count.
+            continue
         # Prefer contingency: a + c = failures caught + missed = n_fail
         a = s.get("a")
         c = s.get("c")
         if a is not None and c is not None:
-            n_failures = max(n_failures, int(round(float(a) + float(c))))
+            n_failures = max(n_failures or 0, int(round(float(a) + float(c))))
         elif s.get("n_fail_caught") is not None and s.get("recall"):
             rec = float(s["recall"])
             if rec > 0:
                 n_failures = max(
-                    n_failures, int(round(float(s["n_fail_caught"]) / rec))
+                    n_failures or 0, int(round(float(s["n_fail_caught"]) / rec))
                 )
 
     counts_known = bool(n_items)
