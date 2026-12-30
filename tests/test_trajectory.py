@@ -701,6 +701,27 @@ def test_error_signatures_exclude_a_zero_exit_code(output, signature):
         {"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
 
 
+def test_contrastive_stats_lift_counts_rollouts_not_occurrences():
+    # Feature in one of two failures and both passes: P(fail|f) / P(fail) = (1/3) / (1/2).
+    # Repeating it ten times in the failure must not flip the lift above 1 (#88).
+    def blob(tool, observation, repeats):
+        step = {"source": "agent", "observation": observation,
+                "tool_calls": [{"function_name": tool, "arguments": {}}]}
+        return json.dumps({"steps": [step] * repeats})
+
+    items = [
+        {"response_text": blob("grep", "AssertionError: boom", 10), "is_correct": False},
+        {"response_text": blob("ls", "ok", 1), "is_correct": False},
+        {"response_text": blob("grep", "AssertionError: boom", 1), "is_correct": True},
+        {"response_text": blob("grep", "AssertionError: boom", 1), "is_correct": True},
+    ]
+    stats = contrastive_corpus_stats(items)
+    tool = {t["name"]: t for t in stats["tools"]}["grep"]
+    assert (tool["n_fail_uses"], tool["n_pass_uses"], tool["lift"]) == (10, 2, 0.667)
+    sig = {e["signature"]: e for e in stats["error_signatures"]}["AssertionError: boom"]
+    assert (sig["n_fail"], sig["n_pass"], sig["lift"]) == (10, 2, 0.667)
+
+
 def test_diversity_infers_trace_strategy_and_surfaces():
     source = '''
 def detect(item, llm_client=None):

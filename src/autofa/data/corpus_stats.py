@@ -106,6 +106,11 @@ def contrastive_corpus_stats(
     surface_pass: dict[str, list[int]] = defaultdict(list)
     err_fail: Counter[str] = Counter()
     err_pass: Counter[str] = Counter()
+    # Lift is P(fail|f) over items, so count each item once per feature.
+    tool_fail_items: Counter[str] = Counter()
+    tool_pass_items: Counter[str] = Counter()
+    err_fail_items: Counter[str] = Counter()
+    err_pass_items: Counter[str] = Counter()
     parsed = 0
 
     for it in items_list:
@@ -123,13 +128,17 @@ def contrastive_corpus_stats(
             (step_fail if fail else step_pass).append(n_steps)
             for t in result.tools:
                 (tool_fail if fail else tool_pass)[t.name] += t.count
+                (tool_fail_items if fail else tool_pass_items)[t.name] += 1
             # Error signatures from observations
+            item_sigs: set[str] = set()
             for step in result._steps or []:
                 for obs in _observation_texts(step.get("observation")):
                     for m in _ERROR_RE.findall(obs):
                         sig = _normalize_error(m)
                         if len(sig) >= 8:
                             (err_fail if fail else err_pass)[sig] += 1
+                            item_sigs.add(sig)
+            (err_fail_items if fail else err_pass_items).update(item_sigs)
 
     def _lift(n_f: int, n_p: int) -> float | None:
         total = n_f + n_p
@@ -150,7 +159,7 @@ def contrastive_corpus_stats(
                 "name": name,
                 "n_fail_uses": nf,
                 "n_pass_uses": np_,
-                "lift": _lift(nf, np_),
+                "lift": _lift(tool_fail_items[name], tool_pass_items[name]),
             }
         )
 
@@ -166,7 +175,8 @@ def contrastive_corpus_stats(
     err_out = []
     for sig, nf in err_fail.most_common(max_error_sigs):
         np_ = err_pass.get(sig, 0)
-        err_out.append({"signature": sig, "n_fail": nf, "n_pass": np_, "lift": _lift(nf, np_)})
+        err_out.append({"signature": sig, "n_fail": nf, "n_pass": np_,
+                        "lift": _lift(err_fail_items[sig], err_pass_items[sig])})
 
     return {
         "n_sampled": n,
