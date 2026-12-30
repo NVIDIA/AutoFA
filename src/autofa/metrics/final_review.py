@@ -194,6 +194,14 @@ def _commit(rt, fn, scores: dict, receipt: dict) -> None:
             raise
 
 
+def _specificity_count(scores: dict, fresh: dict) -> int | None:
+    source = fresh if "behavior_specificity" in fresh else scores
+    if source.get("behavior_specificity") is None:
+        return 0
+    count = source.get("n_behavior_specificity_scores")
+    return count if type(count) is int and count >= 0 else None
+
+
 def _merge_result(scores: dict, fresh: dict, retained: list[dict], cohort: list[str]) -> dict:
     """Preserve counterexamples and substantive uncertainty in the exact denominator."""
     by_id = {row["item_id"]: row for row in retained}
@@ -209,7 +217,8 @@ def _merge_result(scores: dict, fresh: dict, retained: list[dict], cohort: list[
         for key, value in scores.items()
         if key.startswith("judge_") or key in {
             "claim_hash", "claim_contract", "claim_compilation",
-            "behavior_specificity", "specificity_rationale",
+            "behavior_specificity", "n_behavior_specificity_scores",
+            "specificity_rationale",
         }
     }
     metadata.update(
@@ -237,6 +246,11 @@ def _merge_result(scores: dict, fresh: dict, retained: list[dict], cohort: list[
             row.get("completion_status") == "needs_evidence_review" for row in rows
         ),
         "behavior_purity": purity,
+        # The specificity mean is the fresh judge mean when fresh supplied
+        # one, otherwise the saved mean in metadata; keep the valid-score
+        # count from that same source so a later merge weights the mean by
+        # the scores behind it, not by completed verdicts in these rows.
+        "n_behavior_specificity_scores": _specificity_count(scores, fresh),
         "item_calibrations": list(calibrations.values()),
         "rationale": (
             f"{counts['yes']}/{len(rows)} labels confirmed; {counts['no']} rejected; "
@@ -706,6 +720,12 @@ def _finalize_one(  # noqa: C901
         diagnostics = _merge_result(
             review_metadata, {}, other_rows, [row["item_id"] for row in other_rows])
         diagnostics.update(
+            # The mean is inherited from the review metadata, not measured
+            # on these off-cohort rows. Count no scores for it here; the
+            # retained previous diagnostic carries its own count into the
+            # merge below, so counting the inherited mean again would
+            # double-count the same scores on every finalization.
+            n_behavior_specificity_scores=0,
             review_mode="diagnostic", excluded_from_adherence=True,
             excluded_from_confirmed_support=True, excluded_from_repair_validation=True,
             sample={"selection": "outside_representative_cohort", "limited": True},

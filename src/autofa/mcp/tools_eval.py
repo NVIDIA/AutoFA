@@ -1934,6 +1934,7 @@ def _evaluate_streaming(  # noqa: C901
             "behavior_n_no",
             "behavior_n_uncertain",
             "behavior_n_completed",
+            "n_behavior_specificity_scores",
             "behavior_n_errors",
             "behavior_n_review_incomplete",
             "behavior_review_phase",
@@ -1991,6 +1992,7 @@ def _evaluate_streaming(  # noqa: C901
             scores["behavior_specificity"] = prev["behavior_specificity"]
         else:
             scores.pop("behavior_specificity", None)
+            scores.pop("n_behavior_specificity_scores", None)
 
         scores["errors"] = acc.errors
         scores["error_examples"] = acc.error_examples

@@ -126,6 +126,9 @@ def retain_current_diagnostic_feedback(rt, fn, scores: dict, result: dict) -> di
     if not extra_rows:
         return result
     extra_ids = {row["item_id"] for row in extra_rows}
+    # The carried specificity is the whole previous batch mean, so keep
+    # that batch's valid-score count with it; weighting it by the retained
+    # subset's completed rows would overstate the mean's support.
     extra = {**checked, "verdicts": extra_rows, "n_judged": len(extra_rows),
              "item_calibrations": [
                  row for row in checked.get("item_calibrations") or []

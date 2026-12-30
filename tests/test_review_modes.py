@@ -367,7 +367,26 @@ def test_combined_result_retains_unknown_and_counterexample_and_counts_every_ite
     assert merged["verdicts"][:2] == original["verdicts"]
     assert merged["n_uncertain"] == merged["n_no"] == merged["n_yes"] == 1
     assert merged["behavior_purity"] == pytest.approx(1 / 3)
-    assert merged["behavior_specificity"] == pytest.approx(.6)
+    # Specificity is weighted by completed reviews: (0.4 + 1.0) / 2, the
+    # uncertain row adds no weight.
+    assert merged["behavior_specificity"] == pytest.approx(.7)
+    # An error row adds no weight either.
+    errored = {**original, "verdicts": [
+        {"item_id": "a", "verdict": "error", "rationale": "judge timed out"},
+        {"item_id": "b", "verdict": "no", "rationale": "later recovery"}]}
+    assert merge_expanded_review(errored, additional)["behavior_specificity"] == (
+        pytest.approx(.7))
+    # A completed verdict with a missing specificity score is excluded from
+    # its batch mean, so it must not add merge weight either: scores [0.4]
+    # and [1.0] merge to 0.7, not 0.6.
+    unscored = {**original, "n_behavior_specificity_scores": 1, "verdicts": [
+        {"item_id": "a", "verdict": "no", "rationale": "scored"},
+        {"item_id": "b", "verdict": "no", "rationale": "score missing"}]}
+    scored = {**additional, "n_behavior_specificity_scores": 1, "verdicts": [
+        {"item_id": "c", "verdict": "yes"}, {"item_id": "d", "verdict": "uncertain"}]}
+    merged = merge_expanded_review(unscored, scored)
+    assert merged["behavior_specificity"] == pytest.approx(.7)
+    assert merged["n_behavior_specificity_scores"] == 2
     assert original == before
     with pytest.raises(ValueError, match="replace original"):
         merge_expanded_review(original, original)

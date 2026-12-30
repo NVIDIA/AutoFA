@@ -32,6 +32,12 @@ def apply_review_result(scores: dict, result: dict, *, judge_harness: str) -> No
     )
     scores["behavior_purity"] = purity
     scores["behavior_specificity"] = specificity
+    # Keep the valid-score count with the mean so a later merge weights by
+    # scores present, not completed verdicts. Legacy results have no count.
+    count = result.get("n_behavior_specificity_scores")
+    scores["n_behavior_specificity_scores"] = (
+        count if specificity is not None and type(count) is int and count >= 0
+        else 0 if specificity is None else None)
     if result.get("specificity_rationale"):
         scores["specificity_rationale"] = result.get("specificity_rationale")
     scores["judge_rationale"] = result.get("rationale")

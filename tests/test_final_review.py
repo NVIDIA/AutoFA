@@ -1083,3 +1083,23 @@ def test_final_review_clears_inherited_endpoint_on_login_and_re_reviews_on_retur
     assert len(set(return_calls_2)) == 3
     assert fn.scores["judge_endpoint"] == "https://endpoint-a.example/v1"
     assert fn.scores["behavior_purity"] == 1
+
+
+def test_merge_result_keeps_valid_score_count_with_specificity_mean():
+    # The count must describe the mean it travels with: a fresh judge mean
+    # keeps the fresh count, a retained saved mean keeps the saved count, so
+    # a later retry weights by valid scores, not completed verdicts.
+    scores = {"behavior_specificity": 0.4, "n_behavior_specificity_scores": 3}
+    retained = [{"item_id": "a", "verdict": "no"}, {"item_id": "b", "verdict": "no"}]
+    fresh = {
+        "verdicts": [{"item_id": "c", "verdict": "yes"}],
+        "behavior_specificity": 1.0,
+        "n_behavior_specificity_scores": 2,
+    }
+    result = final_review._merge_result(scores, fresh, retained, ["a", "b", "c"])
+    assert result["behavior_specificity"] == 1.0
+    assert result["n_behavior_specificity_scores"] == 2
+
+    diagnostic = final_review._merge_result(scores, {}, retained, ["a", "b"])
+    assert diagnostic["behavior_specificity"] == 0.4
+    assert diagnostic["n_behavior_specificity_scores"] == 3

@@ -9,6 +9,7 @@ from copy import deepcopy
 from math import isfinite
 from typing import Any
 
+from autofa.metrics.adaptive_review import specificity_score_count
 from autofa.metrics.claim_calibration import attach_calibration, parse_claim_calibration
 from autofa.metrics.review_assessments import reusable_contract
 
@@ -142,8 +143,10 @@ def merge_processing_retry(  # noqa: C901
               for status in ("yes", "no", "uncertain", "error")}
     if sum(counts.values()) != len(rows):
         raise ValueError("Original validation contains an invalid verdict")
-    old_count = sum(row.get("verdict") in {"yes", "no"} for row in before)
-    new_count = sum(row.get("verdict") in {"yes", "no"} for row in updates)
+    # Weight by valid specificity scores, not completed verdicts: a completed
+    # review can lack a score and is then absent from its batch mean.
+    old_count = specificity_score_count(previous, before)
+    new_count = specificity_score_count(fresh, updates)
     weighted = [(_specificity(previous.get("behavior_specificity")), old_count),
                 (_specificity(fresh.get("behavior_specificity")), new_count)]
     weighted = [(score, count) for score, count in weighted if score is not None and count]
@@ -179,7 +182,9 @@ def merge_processing_retry(  # noqa: C901
         "n_review_incomplete": sum(row.get("completion_status") == "needs_evidence_review"
                                    for row in rows),
         "n_errors": counts["error"], "behavior_purity": purity,
-        "behavior_specificity": specificity, "item_calibrations": calibrations,
+        "behavior_specificity": specificity,
+        "n_behavior_specificity_scores": sum(count for _, count in weighted),
+        "item_calibrations": calibrations,
         "claim_calibration": None, "calibration_hint": None,
         "rationale": (f"{counts['yes']}/{len(rows)} claims confirmed; {counts['no']} rejected; "
                       f"{counts['uncertain']} uncertain; {counts['error']} processing errors. "
