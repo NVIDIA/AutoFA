@@ -25,12 +25,16 @@
   </picture>
 </p>
 
-**AutoFA is automated failure analysis for models and agent harnesses.** A reward tells you
-*that* an agent failed, not *why*. AutoFA is a toolkit for reading completed evaluation runs (local
-**NeMo Gym** and **Harbor** folders or remote **EvalRDL** runs) and separating their failures by cause
-and by who is at fault, as in the illustrative run above. It works from complementary angles, in
-parallel on the same data: top-down taxonomy classification labels known causes, and bottom-up
-discovery finds new ones.
+A reward tells you *that* an agent failed, not *why*. **AutoFA is automated failure analysis for
+models and agent harnesses.** It reads completed **NeMo Gym**, **Harbor** or **EvalRDL** runs and
+separates the failures by cause and by who is at fault, as in the illustrative run above.
+
+There are two ways to find causes. Use one, or run both on the same data:
+
+- **Bottom-up: failure discovery (default).** An agent reads the traces, finds recurring causes,
+  including new ones, and writes reusable detectors for them.
+- **Top-down: taxonomy classification.** A judge gives each failed rollout one known cause from a
+  fixed taxonomy.
 
 ## Quick start
 
@@ -76,8 +80,8 @@ Or skip the menu and go straight to a task:
 
 | Goal | Command |
 |---|---|
-| Label failures by known cause | `uv run --no-sync autofa classify --input ./eval-results` |
-| Discover new causes | `uv run --no-sync autofa new --input ./eval-results` |
+| Discover causes, bottom-up (default) | `uv run --no-sync autofa new --input ./eval-results` |
+| Label known causes, top-down | `uv run --no-sync autofa classify --input ./eval-results` |
 | Check for cheating | `uv run --no-sync autofa preflight cheating --input ./eval-results` |
 
 By default, `classify` and `preflight cheating` call an [LLM endpoint](#models-and-endpoints) that you
