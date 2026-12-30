@@ -116,8 +116,9 @@ endpoint that you configure under **Settings > LLM endpoints**. If it needs a ke
 
 The home menu and discovery start a local dashboard while AutoFA is open. Open the link it prints
 (default <http://127.0.0.1:8765>) to browse failure cards, source traces and reports. Classification
-and the cheating check write a standalone HTML report instead. **Explore failure library** in the menu
-reopens saved results. See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md)
+and the cheating check write a standalone HTML report instead; see an
+[example classification report](https://nvidia.github.io/AutoFA/#dashboard). **Explore failure library**
+in the menu reopens saved results. See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md)
 for saving, publishing and reusing them. Results persist under `~/.autofa/`.
 
 ## Workflows
