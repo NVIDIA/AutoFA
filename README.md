@@ -21,7 +21,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 200 failed rollouts all say tests failed. AutoFA separates them by cause, then by the reasons behind each cause. Model stopped early (30%): shipped a stub, left the build broken, deleted the failing test. Model ignored a tool error (20%): reported success anyway, stuck to the old plan, missed a truncated log. Model drifted off the goal (15%): fixed a different bug, forgot a stated limit. Model invented a rule (10%): borrowed from other code, assumed a convention. Harness dropped a constraint (10%): compaction cut the reason, summary cut an edge case. Grader rejected a valid answer (15%): required one exact order, required exact wording." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 200 failed rollouts all say tests failed. AutoFA separates them by cause, then into sub-types that add up to 100% of each cause. Model stopped early, 30%: 45% shipped a stub, 35% left the build broken, 20% deleted the failing test. Model ignored a tool error, 20%: 50% reported success anyway, 30% stuck to the old plan, 20% overlooked a warning. Model drifted off the goal, 15%: 40% fixed a different bug, 30% forgot a stated limit, 30% chased the latest error. Model invented a rule, 10%: 45% borrowed from other code, 30% assumed a convention, 25% added a stricter check. Harness dropped a constraint, 10%: 40% compaction cut the reason, 35% summary cut an edge case, 25% compaction cut a limit. Grader rejected a valid answer, 15%: 50% required one exact order, 30% required exact wording, 20% required exact rounding." width="900">
   </picture>
 </p>
 
@@ -36,8 +36,9 @@ There are two ways to find causes. Use one, or run both on the same data:
 - **Top-down: taxonomy classification.** A judge gives each failed rollout one known cause from a
   fixed taxonomy.
 
-They also combine: [run discovery on one taxonomy cause](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery)
-to find the reasons behind it, as the example above does for all six.
+They also combine. [Run discovery on one taxonomy cause](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery)
+to find the reasons behind it, then add them to a [custom taxonomy](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#proposing-a-failure-mode)
+as sub-types. Each classified failure then gets exactly one, as in the example above.
 
 ## Quick start
 
