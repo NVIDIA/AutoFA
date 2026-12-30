@@ -449,6 +449,14 @@ def test_whole_run_refinement_keeps_the_saved_selection_as_parent(monkeypatch) -
     assert refined.parent_selection == original.id
 
 
+def test_saved_selection_keeps_its_order_when_reused() -> None:
+    saved = _remote_cohort([_row("t3", 0, "a"), _row("t1", 0, "b"),
+                            _row("t2", 0, "a"), _row("t1", 0, "a")])
+    assert cohort_module.refine_cohort(saved) is saved
+    refined = cohort_module.refine_cohort(saved, per_run=2)
+    assert refined.identities("a") == [("t3", 0), ("t2", 0)]
+
+
 def _patch_remote_prepare(monkeypatch, materialize, *, full_traces: bool) -> None:
     monkeypatch.setattr(cohort_module, "materialize_remote_run", materialize)
     monkeypatch.setattr(cohort_module, "load_config",

@@ -892,15 +892,13 @@ def test_saved_selection_filters_evidence_cache_and_keeps_population(
 def test_evidence_cache_saves_a_refined_selection(tmp_path) -> None:
     cache, selection = _prefetch(tmp_path, (0.0, 0.0))
     original = load_cohort(selection)
-    reordered = Cohort(runs_where=original.runs_where, where=original.where,
-                       sources=original.sources, rows=list(reversed(original.rows)))
-    save_cohort(reordered)
     output = tmp_path / "results.jsonl"
 
-    assert cli.main(["--cache", str(cache), "--input", reordered.id, "--output", str(output)]) == 0
+    assert cli.main(["--cache", str(cache), "--input", original.id, "--per-run", "1",
+                     "--output", str(output)]) == 0
 
     refined_id = json.loads(manifest_path(output).read_text())["selection"]["cohort_id"]
-    assert refined_id != reordered.id
+    assert refined_id != original.id
     assert (cohorts_root() / refined_id / "cohort.json").is_file()
 
 

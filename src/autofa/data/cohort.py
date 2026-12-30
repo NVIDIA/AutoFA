@@ -621,10 +621,9 @@ def refine_cohort(
     """Narrow a materialized selection without returning to its source."""
     tasks, rewards = list(tasks), list(rewards)
     parent_selection = cohort.id
-    narrowing = any((tasks, rewards, per_run, limit, sample != "first", seed))
+    if not any((tasks, rewards, per_run, limit, sample != "first", seed)):
+        return cohort
     if any(source.get("selection") == "all" for source in cohort.sources):
-        if not narrowing:
-            return cohort
         cohort = _materialize_whole_run_rows(cohort, api=api)
     task_set = set(tasks)
     reward_filters = parse_reward_filters(rewards)
@@ -643,10 +642,9 @@ def refine_cohort(
     ]
     selected_rows = []
     for source in cohort.sources:
-        run_rows = sorted(
-            (row for row in rows if row["run_id"] == source["run_id"]),
-            key=order.key,
-        )
+        run_rows = [row for row in rows if row["run_id"] == source["run_id"]]
+        if sample == "random":  # "first" keeps the saved order
+            run_rows.sort(key=order.key)
         selected_rows.extend(run_rows[:per_run] if per_run else run_rows)
     if limit:
         selected_rows = selected_rows[:limit]
