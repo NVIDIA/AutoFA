@@ -20,8 +20,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Example numbers for 500 failed rollouts, using the categories and failure modes in AutoFA taxonomy v1. Reasoning, 30% of failures. Of these: Invalid inference 41%, Correct rule, wrong scope 27%, Unsupported premise or constraint 19%, Rule or quantity substituted 13%. Instructions, 24% of failures. Of these: Instruction-following failure 43%, Satisficing 31%, Instruction-grader mismatch 17%, Over-initiative 9%. Context, 18% of failures. Of these: State tracking failure 53%, Goal drift 28%, Context rationale erosion 19%. Tool use, 15% of failures. Of these: Tool feedback neglect 42%, Suboptimal arguments 30%, Incorrect tool selection 18%, Tool mistranslation 10%. Incorrect grading, 9% of failures. Of these: Valid equivalent answer rejected 70%, Incorrect reference 30%. External environment, 4% of failures. Of these: Service failure 71%, Stale state delivery 29%. The task or its grader is at fault for instruction-grader mismatch and incorrect grading. The harness or environment is at fault for context rationale erosion, tool mistranslation, service failure and stale state delivery. The model is at fault for the rest." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/1b413ee879c3a8b0a9df350eaae8f739ba02483d/img/autofa-causes-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/1b413ee879c3a8b0a9df350eaae8f739ba02483d/img/autofa-causes.svg" alt="Example numbers for 500 failed rollouts, using the categories and failure modes in AutoFA taxonomy v1. Reasoning, 30% of failures. Of these: Invalid inference 41%, Correct rule, wrong scope 27%, Unsupported premise or constraint 19%, Rule or quantity substituted 13%. Instructions, 24% of failures. Of these: Instruction-following failure 43%, Satisficing 31%, Instruction-grader mismatch 17%, Over-initiative 9%. Context, 18% of failures. Of these: State tracking failure 53%, Goal drift 28%, Context rationale erosion 19%. Tool use, 15% of failures. Of these: Tool feedback neglect 42%, Suboptimal arguments 30%, Incorrect tool selection 18%, Tool mistranslation 10%. Incorrect grading, 9% of failures. Of these: Valid equivalent answer rejected 70%, Incorrect reference 30%. External environment, 4% of failures. Of these: Service failure 71%, Stale state delivery 29%. The task or its grader is at fault for instruction-grader mismatch and incorrect grading. The harness or environment is at fault for context rationale erosion, tool mistranslation, service failure and stale state delivery. The model is at fault for the rest. Overall: model 77%, task or grader 14%, harness or environment 9%." width="900">
   </picture>
 </p>
 
@@ -123,7 +123,7 @@ See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/
 Results persist under `~/.autofa/`.
 
 <p align="center">
-  <a href="https://nvidia.github.io/AutoFA/#dashboard"><img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-report.png" alt="An AutoFA report open on one failed rollout. It names the failure mode and the side at fault, describes the observed failure, and points to event 2 in the trace, where the unrecovered error first appears." width="820"></a>
+  <a href="https://nvidia.github.io/AutoFA/#dashboard"><img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/1b413ee879c3a8b0a9df350eaae8f739ba02483d/img/autofa-report.png" alt="An AutoFA report open on one failed rollout. It names the failure mode and the side at fault, describes the observed failure, and points to event 2 in the trace, where the unrecovered error first appears." width="820"></a>
 </p>
 
 ## What it does
@@ -160,8 +160,8 @@ structure (43%), objects or attributes (31%) and quantities (11%).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-overview-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym, Harbor and EvalRDL runs pass optional preflight cheating checks, then two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy category can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/1b413ee879c3a8b0a9df350eaae8f739ba02483d/img/autofa-overview-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/1b413ee879c3a8b0a9df350eaae8f739ba02483d/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym, Harbor and EvalRDL runs pass optional preflight cheating checks, then two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy category can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
   </picture>
 </p>
 
