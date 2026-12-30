@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 520" width="1000" height="520" role="img" aria-labelledby="title desc">
   <title id="title">AutoFA overview</title>
-  <desc id="desc">Evaluation runs from NeMo Gym, Harbor or EvalRDL first pass optional preflight cheating checks. Two complementary workflows then run in parallel: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy category can be explored further with failure discovery. Results land in the AutoFA Report Server. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
+  <desc id="desc">Evaluation runs from local NeMo Gym and Harbor folders or a remote server first pass optional preflight cheating checks. Two complementary workflows then run in parallel: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy failure mode can be explored further with failure discovery. Results land in the AutoFA Report Server. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/>
@@ -44,8 +44,8 @@
   <text x="68" y="256" class="t" style="font-size:15px">Harbor</text>
   <text x="68" y="275" class="m">local folder</text>
   <rect x="54" y="300" width="108" height="56" rx="9" fill="#0d1117" stroke="#30363d"/>
-  <text x="68" y="324" class="t" style="font-size:15px">EvalRDL</text>
-  <text x="68" y="343" class="m">remote run</text>
+  <text x="68" y="324" class="t" style="font-size:15px">Remote</text>
+  <text x="68" y="343" class="m">eval server</text>
   <text x="56" y="400" class="m">Traces, rewards</text>
   <text x="56" y="418" class="m">and grader</text>
   <text x="56" y="436" class="m">evidence</text>
@@ -94,7 +94,7 @@
   <!-- Optional hand-off: a taxonomy category can be explored further with discovery -->
   <line x1="384" y1="252" x2="384" y2="288" stroke="#4aa8ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-blue)"/>
   <text x="396" y="274.5" class="tag" style="fill:#4aa8ff">OPTIONAL</text>
-  <text x="468" y="274.5" class="m" style="font-size:12px">drill into one category with discovery</text>
+  <text x="468" y="274.5" class="m" style="font-size:12px">drill into one failure mode with discovery</text>
 
   <!-- Discovery lane, with efficiency as part of it -->
   <rect x="352" y="290" width="368" height="170" rx="12" fill="#161b22" stroke="#76B900" stroke-width="1.5"/>

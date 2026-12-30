@@ -3,153 +3,145 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-logo.svg" alt="NVIDIA AutoFA" width="420">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-logo.svg" alt="NVIDIA AutoFA" width="300">
   </picture>
 </h1>
 
-**Automated failure analysis for models and agent harnesses.**
+### Find out why your AI agents fail
 
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-76B900?logo=nvidia&logoColor=white)](https://www.nvidia.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%7C%20CC--BY--4.0-blue)](https://github.com/NVIDIA/AutoFA/blob/main/LICENSE)
 [![Agents](https://img.shields.io/badge/runs%20with-Claude%20Code%20%7C%20Codex-76B900)](#quick-start)
+[![Reads](https://img.shields.io/badge/reads-NeMo%20Gym%20%7C%20Harbor%20%7C%20Remote%20runs-76B900)](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md)
 
-[Quick start](#quick-start) · [Workflows](#workflows) · [Documentation](#documentation) · [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) · [Contributing](https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md)
+[Quick start](#quick-start) · [Demo](https://nvidia.github.io/AutoFA/#demo) · [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) · [Workflows](#workflows) · [Documentation](#documentation) · [Contributing](https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md)
 
 </div>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/welcome_screen-dark.png">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/welcome_screen.png" alt="AutoFA home menu in the terminal" width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/0bdfd47720e23df411223e5fb91d96d387735a6e/img/autofa-causes-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/0bdfd47720e23df411223e5fb91d96d387735a6e/img/autofa-causes.svg" alt="Illustrative example: 500 failed rollouts separated into six taxonomy categories, led by reasoning (30%), instructions (24%) and context (18%), and 19 sub-categories. The model is at fault for 78%, the task or grader for 13%, and the harness or environment for 9%." width="900">
   </picture>
 </p>
 
-A reward tells you *that* an agent failed, not *why*. AutoFA is a toolkit for
-reading completed evaluation runs (local **NeMo Gym** and **Harbor** folders or remote
-**EvalRDL** runs) and explaining their failures from complementary angles: bottom-up
-discovery and top-down taxonomy classification run in parallel on the same data.
-It lets you:
+A reward tells you *that* an AI agent failed, not *why*. **AutoFA is automated failure analysis for
+models and agent harnesses.** It reads the traces of completed evaluation runs, from local **NeMo Gym**
+and **Harbor** folders or **remote runs** on an evaluation server, and lets you:
 
-- **Screen first:** run preflight checks that flag rollouts where the agent gamed the evaluation.
-- **Discover (bottom-up):** let Claude Code or Codex mine the traces for recurring failure
-  mechanisms, write reusable Python detectors, and measure their coverage and supporting evidence.
-- **Classify (top-down):** label every failed rollout with one mode from a fixed taxonomy using
-  an LLM or agentic judge, separating model faults from harness faults.
-- **Measure:** alongside or after discovery, compare tokens, context, turns, tool use and cost
-  between correct and incorrect rollouts.
-- **Explore and share:** browse failure cards, source traces and highlighted evidence in a local
-  library, then publish detectors and reuse them on new runs.
-- **Delegate:** describe the goal to your coding agent and let the bundled
-  [driver skill](https://github.com/NVIDIA/AutoFA/blob/main/agent-skills/autofa-driver/SKILL.md) set up, launch, monitor and explain the work.
+- **Screen first:** flag coding rollouts where the agent gamed the evaluation.
+- **Discover (bottom-up):** Claude Code or Codex mines the traces for recurring causes and writes
+  reusable Python detectors for them.
+- **Classify (top-down):** a judge gives each failed rollout one mode from a fixed taxonomy, or
+  abstains, and names who is at fault, as in the illustrative example above.
+- **Measure:** compare tokens, context, turns, tool use and cost between correct and incorrect rollouts.
+- **Explore and share:** browse failure cards and source traces, reuse detectors on new runs, and
+  publish them to a shared library.
+- **Delegate:** describe the goal; your coding agent picks the workflow, runs and monitors it, and
+  explains the findings.
 
 ### Two lenses, one picture
 
-Discovery and taxonomy classification answer different questions and work best together.
-
 | | Failure discovery | Taxonomy classification |
 |---|---|---|
-| **Direction** | Bottom-up: patterns emerge from the data | Top-down: failures are mapped onto known categories |
+| **Direction** | Bottom-up: patterns emerge from the data | Top-down: failures map onto known categories |
 | **Question** | *What keeps going wrong in this run?* | *How are failures distributed across known modes?* |
 | **Output** | Reusable Python detectors with coverage and evidence | One failure mode per rollout, with cited events |
-| **Best for** | New benchmarks, unknown mechanisms, regression detectors | Comparable breakdowns across models, harnesses and runs |
+| **Best for** | New benchmarks, unknown causes, regression detectors | Comparing models, harnesses and runs |
 
-Use a taxonomy bucket as the starting cohort for
-[discovery](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery) to dig into one
-category, and let discovery surface mechanisms that no taxonomy anticipated.
+They work best together: discovery finds causes no taxonomy anticipated, and you can
+[start it from one failure mode](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery) to dig deeper.
 
 ## Quick start
 
-Want to try AutoFA but do not have evaluation logs? The repository includes three example
-LiveCodeBench runs for `thinkingmachines/Inkling-Small`, `zai-org/GLM-5.3-Flash` and
-`nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16`. Follow the
-[example reports and bundled-data tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) to browse their
-ready-made analyses without running AutoFA, or run AutoFA yourself on the included
-rollout archives.
-
-You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in
+You need macOS or Linux, [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in
 [Claude Code](https://code.claude.com/docs/en/quickstart) or
-[Codex CLI](https://developers.openai.com/codex/cli/). Clone the repository:
+[Codex CLI](https://developers.openai.com/codex/cli/). By default, discovery and
+classification also need an OpenAI-compatible [endpoint](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoints.md): set it under **Settings > LLM endpoints** and
+store any key as `LLM_API_KEY` in the project `.env`.
+
+### Option A: ask your coding agent (recommended)
+
+Paste this into Claude Code or Codex:
+
+```text
+Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set up AutoFA,
+and analyze these runs: <NeMo Gym or Harbor folders, or remote run links>.
+Aim for eight supported failure modes with high combined recall by end of day.
+```
+
+Leave out the runs and goal to set up only. Later, call `/autofa-driver` in Claude Code or
+`$autofa-driver` in Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
+[driver supervision](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) for monitoring, stopping and cost reporting.
+
+> [!TIP]
+> **No logs yet? Test drive AutoFA on ours:**
+>
+> ```text
+> Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set up AutoFA,
+> and classify five failures from the example Nemotron 3.5 Super VL run in eval_data.
+> ```
+>
+> Or browse the [finished reports and tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md).
+
+### Option B: run it yourself
+
+Install AutoFA, then choose **New analysis** in its home menu:
 
 ```bash
 git clone https://github.com/NVIDIA/AutoFA.git
 cd AutoFA
-```
-
-Then choose **one** of the following ways to use it.
-
-### Option A: ask your coding agent (recommended)
-
-Open the checkout in Claude Code or Codex and describe what you want:
-
-```text
-Read AGENTS.md, set up AutoFA, and analyze these runs: <links or paths>.
-Aim for eight supported failure modes with high combined recall by end of day.
-```
-
-The agent installs AutoFA, asks before installing optional readers such as LibreOffice or
-audio and video support, registers the `autofa-driver` skill and continues as your
-analysis driver: it helps choose models and effort, picks the right workflow, monitors
-progress, and summarizes findings with suggested next steps. Leave out the analysis goal
-to set up only. Later, invoke the skill directly with `/autofa-driver` in Claude Code or
-`$autofa-driver` in Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
-[operating AutoFA through the driver](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) for monitoring, stopping
-and cost reporting.
-
-### Option B: run it yourself
-
-Install the environment and open the interactive home menu:
-
-```bash
 uv sync --python 3.12 --inexact
 uv run --no-sync autofa
 ```
 
-Choose **New analysis** for discovery (with optional efficiency metrics and preflight
-checks), **Classify failures by taxonomy** for top-down labelling, or
-**Explore failure library** to browse saved results. For unattended or reproducible runs,
-describe the whole job in a YAML file and use
-[batch mode](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md#batch-runs):
+Or go straight to a task:
 
 ```bash
-uv run --no-sync autofa run --config examples/run-configs/frontier-23859c40d27a4c84.yaml
+# Discover causes
+uv run --no-sync autofa new --input ./eval-results
+# Label up to 10 random failures per run (add --all for every failure)
+uv run --no-sync autofa classify --input ./eval-results
 ```
 
-LLM judges and LLM detectors use an OpenAI-compatible endpoint that you configure
-under **Settings > LLM endpoints**; if it needs a key, store it as `LLM_API_KEY` in the project `.env`.
-See [LLM endpoints](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoints.md) and [configuration](https://github.com/NVIDIA/AutoFA/blob/main/docs/configuration.md).
+For [remote runs](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md), add your evaluation server under **Settings**, then use
+`--api-run RUN_ID` instead of `--input`.
 
 ### See the results
 
-AutoFA starts a local dashboard automatically. Open the **Library** link it prints
-(default <http://127.0.0.1:8765>) to browse failure cards, source traces and reports.
-See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md) for saving, publishing and reusing results.
-Results persist under `~/.autofa/`.
+While open, discovery and the home menu serve a local dashboard (default <http://127.0.0.1:8765>)
+with failure cards, source traces and reports. Classification and the cheating check write an HTML report
+([example](https://nvidia.github.io/AutoFA/#dashboard)). Results persist under `~/.autofa/`; see the
+[failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md) for saving, publishing and reusing them.
 
 ## Workflows
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-overview-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym, Harbor and EvalRDL runs pass optional preflight cheating checks, then two complementary workflows run in parallel: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy category can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/0bdfd47720e23df411223e5fb91d96d387735a6e/img/autofa-overview-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/0bdfd47720e23df411223e5fb91d96d387735a6e/img/autofa-overview.svg" alt="AutoFA overview: local NeMo Gym and Harbor folders and remote runs pass optional preflight cheating checks, then two complementary workflows run in parallel: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy failure mode can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
   </picture>
 </p>
 
 | Workflow | What it answers | Start it with | Guide |
 |---|---|---|---|
-| **Preflight check: cheating** (runs first) | Did the agent look up the answer or tamper with the grader? | `autofa preflight cheating` | [Preflight cheating checks](https://github.com/NVIDIA/AutoFA/blob/main/docs/cheating-check.md) |
-| **Failure discovery** | Which recurring mechanisms cause failures, and how many rollouts does each explain? | **New analysis**, `autofa run` | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) · [Detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md) |
-| **Efficiency metrics** (alongside or after discovery) | How do correct and incorrect rollouts differ in tokens, context, turns, tools and cost? | **Analysis settings > Analyses to run** | [Efficiency metrics](https://github.com/NVIDIA/AutoFA/blob/main/docs/efficiency.md) |
+| **Preflight check: cheating** (optional, coding tasks) | Did the agent look up the answer or tamper with the grader? | `autofa preflight cheating` | [Preflight cheating checks](https://github.com/NVIDIA/AutoFA/blob/main/docs/cheating-check.md) |
+| **Failure discovery** | Which recurring mechanisms cause failures, and how many rollouts does each explain? | **New analysis**, `autofa new` | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) · [Detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md) |
+| **Efficiency metrics** (alone or with discovery) | How do correct and incorrect rollouts differ in tokens, context, turns, tools and estimated cost? | **Analysis settings > Analyses to run** | [Efficiency metrics](https://github.com/NVIDIA/AutoFA/blob/main/docs/efficiency.md) |
 | **Taxonomy classification** | Which known failure mode does each failed rollout belong to? | **Classify failures by taxonomy**, `autofa classify` | [Taxonomy classification](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md) |
-| **Rubric detection** | Is a versioned behavior criterion visibly present, independent of the evaluation outcome? | `autofa detect` | [Rubric detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/modular-detectors.md) |
+| **Rubric detection** | Is a versioned behavior criterion visibly present, independent of the evaluation outcome? | `autofa detect PT --input ./eval-results` | [Rubric detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/modular-detectors.md) |
+
+For unattended discovery or classification, describe the job in YAML and use
+[batch mode](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md#batch-runs): `autofa run --config my-analysis.yaml`.
 
 ## Documentation
 
 | Topic | Guide |
 |---|---|
 | Terms used throughout AutoFA | [Glossary](https://github.com/NVIDIA/AutoFA/blob/main/docs/glossary.md) |
-| Agent-driven setup and operation | [Agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) · [Driver supervision](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) · [Driver skill](https://github.com/NVIDIA/AutoFA/blob/main/agent-skills/autofa-driver/SKILL.md) |
+| Agent-driven setup and operation | [AGENTS.md](https://github.com/NVIDIA/AutoFA/blob/main/AGENTS.md) · [Agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) · [Driver supervision](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) · [Driver skill](https://github.com/NVIDIA/AutoFA/blob/main/agent-skills/autofa-driver/SKILL.md) |
 | Sessions, resume, batch runs and unattended discovery | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) |
-| Inputs: local NeMo Gym / Harbor and remote EvalRDL | [Datasets and rollout selection](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md) · [Local imports and traces](https://github.com/NVIDIA/AutoFA/blob/main/docs/local-traces.md) |
+| Inputs: local NeMo Gym and Harbor folders, remote runs | [Datasets and rollout selection](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md) · [Local imports and traces](https://github.com/NVIDIA/AutoFA/blob/main/docs/local-traces.md) |
 | Models, endpoints, analysis settings and skills | [Configuration](https://github.com/NVIDIA/AutoFA/blob/main/docs/configuration.md) · [LLM endpoints](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoints.md) |
 | Writing, validating and scoring detectors | [Detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md) · [Metrics and feedback](https://github.com/NVIDIA/AutoFA/blob/main/docs/metrics.md) |
 | Measuring versioned trace behaviors | [Rubric detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/modular-detectors.md) |
@@ -172,6 +164,10 @@ Results persist under `~/.autofa/`.
 - The Library server uses a shared profile: anyone holding its token can read and modify
   that profile's libraries. Detector execution is not an operating-system sandbox.
   See [SECURITY.md](https://github.com/NVIDIA/AutoFA/blob/main/SECURITY.md).
+
+<details>
+<summary><b>Large local runs and optional readers</b></summary>
+
 - Initial reading of local runs holds the run in memory, so very large rollouts or expanded
   request histories can exceed the hydration batch budget. Supplying missing metadata
   labels currently rereads the original logs.
@@ -182,6 +178,8 @@ Results persist under `~/.autofa/`.
   [artifact inspection dependencies](https://github.com/NVIDIA/AutoFA/blob/main/docs/artifact-dependencies.md); a setup agent asks
   before installing them. Without them, Office page images and audio and video content are
   reported unavailable.
+
+</details>
 
 ## Support and contributing
 
