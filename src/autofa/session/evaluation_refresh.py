@@ -62,6 +62,9 @@ def refresh_evaluation_contexts(
                 and not has_legacy_float_zero_bucket(scores)):
             continue
         kwargs = {"names": [fn.name], "_finalizing": True}
+        within_parent = scores.get("within_parent")
+        if isinstance(within_parent, str) and within_parent.strip():
+            kwargs["within"] = within_parent
         if scores.get("eval_mode") == "capped" and (
             scores.get("eval_limit") is not None or scores.get("eval_truncated") is True
         ):

@@ -484,6 +484,30 @@ def test_refresh_rescores_legacy_float_zero_scores_under_current_context(
     assert refresh_evaluation_contexts(rt)["refreshed_names"] == []
 
 
+def test_context_refresh_keeps_saved_parent_scope_without_explains(tmp_path, monkeypatch):
+    parent = FeatureFunction(
+        name="parent", description="Parent", kind="python", source=_REGEX_SOURCE,
+    )
+    child = FeatureFunction(
+        name="child", description="Child", kind="python", source=_REGEX_SOURCE,
+    )
+    rt = _runtime(tmp_path, monkeypatch, sample=12, workers=1,
+                  functions=[parent, child], n=60)
+    _forbid_judging(monkeypatch)
+    assert tools_eval.evaluate_functions(
+        names=[child.name], mode="full", within=parent.name,
+    )["ok"]
+    assert child.scores["within_parent"] == parent.name
+    assert not child.explains and not (child.meta or {}).get("explains")
+    before = {key: child.scores[key] for key in child.scores if key.startswith("within_")}
+    assert before["within_n"] > 0
+    child.scores["evaluation_context"] = "legacy-context"
+
+    assert refresh_evaluation_contexts(rt)["refreshed_names"] == [child.name]
+
+    assert {key: child.scores[key] for key in before} == before
+
+
 def test_context_refresh_does_not_evaluate_candidates_without_saved_context(tmp_path, monkeypatch):
     rt, fn = _scored_runtime(tmp_path, monkeypatch)
     never_evaluated = FeatureFunction(

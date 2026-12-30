@@ -475,7 +475,8 @@ def test_score_fingerprint_keeps_legacy_scores_without_bucket_rule_version():
     # unaffected legacy skip receipts stay valid. This is the fingerprint
     # the pre-versioning code produced for these scores.
     assert _score_fingerprint(legacy) == (
-        "c91f83d3703d5870066a60eded4977bd151196e2a426f4fd7c7ea86a38bbf35c"
+        "c91f83d3703d5870066a60eded4977bd"  # pragma: allowlist secret
+        "151196e2a426f4fd7c7ea86a38bbf35c"  # pragma: allowlist secret
     )
     assert _score_fingerprint(legacy) == _score_fingerprint(
         {**legacy, "bucket_rule_version": None}
