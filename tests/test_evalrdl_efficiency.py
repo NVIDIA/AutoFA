@@ -31,6 +31,7 @@ from autofa.data.evalrdl_efficiency import (
     verify_efficiency_data,
 )
 from autofa.data.sources import EvalSource
+from autofa.reports.efficiency_card import write_efficiency_card
 from autofa.wizard.dataset import DatasetSelection
 
 SELECTED = {"source": "model_config", "model_id": "selected-model"}
@@ -382,6 +383,32 @@ def test_completion_semantics_are_classified_per_rollout(tmp_path) -> None:
     assert "1 answer-only, 1 reasoning-inclusive" in (
         _provenance(payload)["answer_tokens"]["detail"]
     )
+
+
+def test_even_sized_groups_interpolate_their_median_and_quartiles(tmp_path) -> None:
+    _table(tmp_path, "rollouts", task_id=list("abcdefg"), reward=[1.0] * 4 + [0.0] * 3,
+           prompt_tokens=[40, 10, 30, 20, 5, 9, 7], completion_tokens=[1] * 7)
+    metric = _metrics(collect_evalrdl_efficiency(_run(tmp_path)))["input_tokens"]
+    assert {key: metric["pass"][key] for key in ("min", "p25", "median", "p75", "max")} == {
+        "min": 10, "p25": 17.5, "median": 25, "p75": 32.5, "max": 40}
+    assert metric["pass"]["p90"] == pytest.approx(37)
+    assert metric["fail"]["median"] == 7
+
+
+def test_report_summary_compares_the_medians_shown_in_its_charts(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path / "autofa-home"))
+    # Half of the correct rollouts are short and half are long, so their median is 2,000.
+    _table(tmp_path, "rollouts", task_id=[f"task-{index}" for index in range(40)],
+           reward=[1.0] * 20 + [0.0] * 20,
+           prompt_tokens=[1_000] * 10 + [3_000] * 10 + [1_500] * 20,
+           completion_tokens=[100] * 40)
+    run = _run(tmp_path)
+    run.library_model_id, run.benchmark_label = lambda: "m", lambda: "b"
+    _, _, payload = write_efficiency_card(run, tmp_path / "report")
+    metric = _metrics(payload)["input_tokens"]
+    assert (metric["pass"]["median"], metric["fail"]["median"]) == (2_000, 1_500)
+    directions = {item["label"]: item["direction"] for item in payload["summary"]["differ"]}
+    assert directions["Input tokens"] == "down"
 
 
 def test_context_endpoints_use_only_one_parent_lane(tmp_path) -> None:

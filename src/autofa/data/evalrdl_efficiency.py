@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from autofa.data.outcomes import efficiency_outcome
@@ -1575,8 +1576,8 @@ def _stats(values: list[float]) -> dict[str, Any]:
         return {"n": 0}
     ordered = sorted(values)
     def quantile(q: float) -> float:
-        index = min(len(ordered) - 1, max(0, math.ceil(q * len(ordered)) - 1))
-        return ordered[index]
+        # Interpolate as the report charts do, so tables and charts agree.
+        return float(np.quantile(ordered, q))
 
     total = sum(values)
     return {
