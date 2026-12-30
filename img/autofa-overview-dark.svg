@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 412" width="1000" height="412" role="img" aria-labelledby="title desc">
   <title id="title">AutoFA overview</title>
-  <desc id="desc">Evaluation runs from NeMo Gym, Harbor or EvalRDL first pass optional preflight cheating checks. Two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy category can be explored further with failure discovery. Results land in the AutoFA Report Server. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
+  <desc id="desc">Evaluation runs from NeMo Gym, Harbor or EvalRDL first pass optional preflight cheating checks. Two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy category can be explored further with failure discovery. Results are saved as reports and a browsable failure library. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker>
     <marker id="arrow-green" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#76B900"/></marker>
@@ -81,7 +81,7 @@
 
   <!-- Report server -->
   <rect x="760" y="106" width="200" height="284" rx="12" fill="#161b22" stroke="#30363d"/>
-  <text x="860" y="136" class="h" text-anchor="middle" style="letter-spacing:0.5px">AUTOFA REPORT SERVER</text>
+  <text x="860" y="136" class="h" text-anchor="middle" style="letter-spacing:0.5px">REPORTS AND LIBRARY</text>
   <circle cx="783" cy="177" r="4" fill="#76B900"/><text x="796" y="182" class="s">Failure cards</text>
   <circle cx="783" cy="221" r="4" fill="#76B900"/><text x="796" y="226" class="s">Evidence in traces</text>
   <circle cx="783" cy="265" r="4" fill="#76B900"/><text x="796" y="270" class="s">HTML reports</text>
