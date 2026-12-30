@@ -31,6 +31,10 @@ from autofa.taxonomy.assets import (
     task_input_indexes,
 )
 from autofa.taxonomy.classifier import TaxonomyClassifier
+from autofa.taxonomy.judge_guidance import (
+    AGENTIC_CLASSIFICATION_INSTRUCTIONS,
+    JUDGE_INSTRUCTIONS,
+)
 from autofa.taxonomy.manifest import EXPORTER, manifest_path, populations, write_manifest
 from autofa.taxonomy.providers import OpenAIProvider, provider_configuration_sha256
 from autofa.taxonomy.record import (
@@ -122,6 +126,30 @@ def test_shipped_taxonomy_versions_have_expected_contract():
     assert all(leaf.code and leaf.fault_side for leaf in (*v0_leaves, *v1_leaves))
     assert all(len(v0.path_ids(leaf.id)) == 4 for leaf in v0_leaves)
     assert {len(v1.path_ids(leaf.id)) for leaf in v1_leaves} == {4, 5}
+
+
+def test_own_igm_requires_three_evidence_gate():
+    criterion = (
+        load_taxonomy(TAXONOMY_V1_PATH).node("owner_instruction_grader_mismatch").criterion()
+    )
+
+    assert "requirement the grader enforced" in criterion
+    assert "either neither stated nor made reasonably inferable" in criterion
+    assert "or explicitly contradicted" in criterion
+    assert "caused the rejection" in criterion
+    assert "reasonably inferable from the task, codebase, or existing conventions" in criterion
+    assert "independently violates a stated requirement that would fail anyway" in criterion
+    assert "evaluation log stops at an earlier check" in criterion
+    assert "Grading evidence" in criterion
+    assert "same visible evidence" in criterion
+    assert "no_supported_failure" in criterion
+    for instructions in (JUDGE_INSTRUCTIONS, AGENTIC_CLASSIFICATION_INSTRUCTIONS):
+        assert "undisclosed grader requirement" in instructions
+        assert "either neither stated it nor made it reasonably inferable" in instructions
+        assert "or explicitly contradicted it" in instructions
+        assert "shows it caused the rejection" in instructions
+        assert "independently violates a stated requirement" in instructions
+        assert "do not infer a mismatch" in instructions
 
 
 @pytest.mark.parametrize(

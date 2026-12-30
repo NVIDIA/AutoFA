@@ -23,7 +23,15 @@ _CORE_INSTRUCTIONS = (
     "reference mismatches, evaluator findings, judge reasons, and state changes over the agent's "
     "own summary. When evaluator reasoning identifies a concrete defect in the candidate, treat "
     "that defect as evidence; the presence of evaluator reasoning is not itself evidence that "
-    "the evaluation is faulty. A score, reward, metric, or comparative loss alone does not "
+    "the evaluation is faulty. Attribute a failure to an undisclosed grader requirement only "
+    "when evidence identifies the requirement enforced, shows the task and available context "
+    "either neither stated it nor made it reasonably inferable, or explicitly contradicted it, "
+    "and shows it caused the rejection. If the submission independently violates a stated "
+    "requirement that would fail anyway, attribute the failure to the model even when the "
+    "evaluation log stops at an "
+    "earlier check. If grading evidence is missing, or the same visible evidence is equally "
+    "consistent with a model error, do not infer a mismatch. A score, reward, metric, or "
+    "comparative loss alone does not "
     "establish a cause. Do not invent hidden state, intent, responsibility, or omitted events. "
 )
 JUDGE_INSTRUCTIONS = (

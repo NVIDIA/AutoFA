@@ -94,7 +94,15 @@
                 "code": "OWN-IGM",
                 "label": "Owner — model · fault: owner · Instruction-Grader Mismatch",
                 "fault_side": "owner",
-                "description": "Interaction: owner — model. Fault side: owner. The stated instruction does not match the owner's true intent as captured by the grader or unstated expectations; the agent follows the instruction but is judged against a different requirement."
+                "description": "Interaction: owner — model. Fault side: owner. The grader enforces a requirement that the task and available context either neither stated nor made reasonably inferable, or explicitly contradicted, and that requirement caused the rejection; the agent is judged against a requirement it could not reasonably have known.",
+                "include": [
+                  "Evidence identifies the requirement the grader enforced, shows the task, codebase, and conventions either neither stated it nor made it reasonably inferable, or explicitly contradicted it, and shows it caused the rejection."
+                ],
+                "exclude": [
+                  "The requirement was stated or reasonably inferable from the task, codebase, or existing conventions and the model missed it; select the applicable model leaf.",
+                  "The submission independently violates a stated requirement that would fail anyway, even if the evaluation log stops at an earlier check; select the applicable model leaf.",
+                  "Grading evidence needed to identify the enforced requirement or its causal role is missing or not exposed to the classifier, or the same visible evidence is equally consistent with a model error; select no_supported_failure rather than inferring a mismatch."
+                ]
               },
               {
                 "id": "model_over_initiative",
