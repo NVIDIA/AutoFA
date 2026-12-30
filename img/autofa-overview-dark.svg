@@ -1,87 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 412" width="1000" height="412" role="img" aria-labelledby="title desc">
-  <title id="title">AutoFA overview</title>
-  <desc id="desc">Evaluation runs from NeMo Gym or Harbor can first get an optional preflight cheating check. Two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy failure mode can be explored further with failure discovery. Results are saved as reports and a browsable failure library. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker>
-    <marker id="arrow-green" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#76B900"/></marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4aa8ff"/></marker>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-labelledby="title desc">
+  <title id="title">How AutoFA works</title>
+  <desc id="desc">Completed NeMo Gym and Harbor evaluation runs supply traces, rewards and grader evidence. Your coding agent can pick the workflow, run and monitor it, and explain the findings. Screen first, optional: the cheating check scans coding rollouts for suspicious patterns and a judge reviews the flagged ones; it writes a cheating report and removes no rollouts. Then run one or more analyses. Classify, top-down: taxonomy classification has a judge read each failed rollout and give it one known failure mode, or none, and writes a taxonomy report. Discover, bottom-up: failure discovery repeats a loop of reading traces, writing detectors, scoring them on passed and failed rollouts and reviewing the evidence, and produces failure cards and detectors. Measure: efficiency metrics compare tokens, context, turns, tool use and cost between correct and incorrect rollouts, and write an efficiency report. Optionally, discovery can start from one failure mode found by classification. Explore and share: browse reports and traces, reuse detectors on new runs, and publish to a shared library.</desc>
+  <defs><marker id="a-dim" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker><marker id="a-green" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#76B900"/></marker><marker id="a-blue" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4aa8ff"/></marker></defs>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e6edf3; }
-    .h { font-size: 12px; font-weight: 700; letter-spacing: 0.8px; fill: #8b949e; }
-    .t { font-size: 18px; font-weight: 700; }
+    .t { font-size: 19px; font-weight: 700; }
+    .b { font-size: 16px; font-weight: 700; }
     .s { font-size: 16px; fill: #c9d1d9; }
-    .q { font-size: 16px; font-style: italic; }
-    .tag { font-size: 12px; font-weight: 700; letter-spacing: 1px; }
-    .wire { fill: none; stroke: #8b949e; stroke-width: 1.5; stroke-linejoin: round; }
+    .tag { font-size: 13px; font-weight: 700; letter-spacing: 0.8px; }
   </style>
-
-  <rect x="0" y="0" width="1000" height="412" rx="18" fill="#0d1117"/>
-
-  <!-- Driver band -->
-  <rect x="40" y="22" width="920" height="50" rx="12" fill="#161b22" stroke="#76B900" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <text x="62" y="53" class="t">Your coding agent <tspan fill="#76B900">+ autofa</tspan></text>
-  <text x="938" y="53" class="s" text-anchor="end">set goal → choose models → launch → monitor → explain</text>
-  <line x1="533" y1="80" x2="533" y2="98" stroke="#76B900" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-green)"/>
-
-  <!-- Inputs -->
-  <rect x="40" y="106" width="154" height="284" rx="12" fill="#161b22" stroke="#30363d"/>
-  <text x="117" y="136" class="h" text-anchor="middle">EVALUATION RUNS</text>
-  <rect x="54" y="192" width="126" height="58" rx="9" fill="#0d1117" stroke="#30363d"/>
-  <text x="117" y="227" class="t" text-anchor="middle">NeMo Gym</text>
-  <rect x="54" y="264" width="126" height="58" rx="9" fill="#0d1117" stroke="#30363d"/>
-  <text x="117" y="299" class="t" text-anchor="middle">Harbor</text>
-  <line x1="200" y1="248" x2="212" y2="248" class="wire" marker-end="url(#arrow)"/>
-
-  <!-- Preflight (runs first) -->
-  <rect x="218" y="106" width="132" height="284" rx="12" fill="#161b22" stroke="#f0b429" stroke-width="1.5"/>
-  <text x="284" y="136" class="tag" text-anchor="middle" style="fill:#f0b429">OPTIONAL</text>
-  <text x="284" y="244" class="t" text-anchor="middle">Preflight</text>
-  <text x="284" y="268" class="s" text-anchor="middle">Cheating check</text>
-
-  <!-- Fork into the two parallel lanes -->
-  <line x1="356" y1="248" x2="364" y2="248" class="wire"/>
-  <path d="M364,248 V164 Q364,156 372,156 H374" class="wire" marker-end="url(#arrow)"/>
-  <path d="M364,248 V310 Q364,318 372,318 H374" class="wire" marker-end="url(#arrow)"/>
-
-  <!-- Taxonomy lane (top-down, on top) -->
-  <rect x="380" y="106" width="306" height="100" rx="12" fill="#161b22" stroke="#4aa8ff" stroke-width="1.5"/>
-  <text x="398" y="132" class="tag" style="fill:#4aa8ff">TOP-DOWN</text>
-  <text x="398" y="159" class="t">Taxonomy classification</text>
-  <text x="398" y="186" class="q" style="fill:#4aa8ff">“Which known mode is it?”</text>
-  <g transform="translate(654 122)" fill="none" stroke="#4aa8ff" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-    <rect x="-7" y="0" width="14" height="8" rx="2" fill="#4aa8ff"/><path d="M0,8 V13 M-13,13 H13 M-13,13 V18 M0,13 V18 M13,13 V18"/>
-    <path d="M-16,18 H-10 L-13,22 z M-3,18 H3 L0,22 z M10,18 H16 L13,22 z" fill="#4aa8ff" stroke-width="1" stroke-linejoin="round"/>
-    <rect x="-17" y="23" width="8" height="6" rx="1.5" fill="#0d1117"/><rect x="-4" y="23" width="8" height="6" rx="1.5" fill="#0d1117"/><rect x="9" y="23" width="8" height="6" rx="1.5" fill="#0d1117"/>
-  </g>
-
-  <!-- Optional hand-off: a taxonomy category can be explored further with discovery -->
-  <line x1="412" y1="208" x2="412" y2="244" stroke="#4aa8ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-blue)"/>
-  <text x="424" y="231" class="tag" style="fill:#4aa8ff">OPTIONAL</text>
-  <text x="502" y="231" class="s" style="font-size:14px">dig into one failure mode</text>
-
-  <!-- Discovery lane, with efficiency as part of it -->
-  <rect x="380" y="246" width="306" height="144" rx="12" fill="#161b22" stroke="#76B900" stroke-width="1.5"/>
-  <text x="398" y="272" class="tag" style="fill:#76B900">BOTTOM-UP</text>
-  <text x="398" y="299" class="t">Failure discovery</text>
-  <text x="398" y="326" class="q" style="fill:#76B900">“What keeps going wrong?”</text>
-  <rect x="394" y="342" width="278" height="36" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <text x="408" y="365" class="t" style="font-size:15px">+ Efficiency metrics</text>
-  <text x="660" y="364.5" class="tag" text-anchor="end" style="fill:#b392f0">OPTIONAL</text>
-  <g transform="translate(654 262)" fill="none" stroke="#76B900" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-    <rect x="-7" y="0" width="14" height="8" rx="2" fill="#76B900"/><path d="M-3,12 H3 L0,8.5 z" fill="#76B900" stroke-width="1" stroke-linejoin="round"/><path d="M0,12 V17 M-13,17 H13 M-13,17 V23 M0,17 V23 M13,17 V23"/>
-    <g fill="#76B900" stroke="none"><circle cx="-13" cy="26" r="2.2"/><circle cx="0" cy="26" r="2.2"/><circle cx="13" cy="26" r="2.2"/><circle cx="-6.5" cy="28.5" r="2.2"/><circle cx="6.5" cy="28.5" r="2.2"/></g>
-  </g>
-
-  <!-- Lanes to library -->
-  <line x1="692" y1="156" x2="752" y2="156" class="wire" marker-end="url(#arrow)"/>
-  <line x1="692" y1="318" x2="752" y2="318" class="wire" marker-end="url(#arrow)"/>
-
-  <!-- Report server -->
-  <rect x="760" y="106" width="200" height="284" rx="12" fill="#161b22" stroke="#30363d"/>
-  <text x="860" y="136" class="h" text-anchor="middle" style="letter-spacing:0.5px">REPORTS AND LIBRARY</text>
-  <circle cx="783" cy="177" r="4" fill="#76B900"/><text x="796" y="182" class="s">Failure cards</text>
-  <circle cx="783" cy="221" r="4" fill="#76B900"/><text x="796" y="226" class="s">Evidence in traces</text>
-  <circle cx="783" cy="265" r="4" fill="#76B900"/><text x="796" y="270" class="s">HTML reports</text>
-  <circle cx="783" cy="309" r="4" fill="#76B900"/><text x="796" y="314" class="s">Reusable detectors</text>
+  <rect x="0.5" y="0.5" width="999" height="599" rx="18" fill="#0d1117" stroke="#30363d"/>
+  <rect x="24" y="20" width="952" height="54" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="44" y="52" class="tag" style="fill:#8b949e">EVALUATION RUNS</text>
+  <rect x="212" y="30" width="116" height="34" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="270.0" y="52.3" class="b" text-anchor="middle">NeMo Gym</text>
+  <rect x="338" y="30" width="92" height="34" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="384.0" y="52.3" class="b" text-anchor="middle">Harbor</text>
+  <text x="956" y="52.5" class="s" text-anchor="end">traces, rewards and grader evidence</text>
+  <path d="M500,76 V92" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <rect x="24" y="94" width="952" height="486" rx="14" fill="none" stroke="#76B900" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="44" y="124" class="tag" style="fill:#76B900">DELEGATE</text>
+  <text x="138" y="124.5" class="s">Your <tspan class="b">coding agent</tspan> picks the workflow, runs and monitors it, and explains the findings</text>
+  <rect x="44" y="142" width="912" height="66" rx="12" fill="#161b22" stroke="#f0b429" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="62" y="167" class="tag" style="fill:#f0b429">SCREEN FIRST (OPTIONAL)</text>
+  <text x="62" y="193" class="t">Cheating check</text>
+  <text x="278" y="180.5" class="s">Scan coding rollouts</text>
+  <path d="M432,175 H454" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <text x="462" y="180.5" class="s">Judge reviews the flagged ones</text>
+  <path d="M700,175 H724" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <rect x="732" y="158" width="206" height="34" rx="8" fill="#0d1117" stroke="#f0b429" stroke-width="1"/>
+  <text x="835.0" y="180.3" class="b" text-anchor="middle">Cheating report</text>
+  <path d="M175,210 V234" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <path d="M500,210 V234" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <path d="M825,210 V234" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <text x="512" y="227.5" class="s" style="fill:#8b949e;font-size:15px">run one or more</text>
+  <rect x="44" y="236" width="262" height="226" rx="12" fill="#161b22" stroke="#4aa8ff" stroke-width="1.5"/>
+  <text x="62" y="262" class="tag" style="fill:#4aa8ff">CLASSIFY (TOP-DOWN)</text>
+  <text x="62" y="289" class="t">Taxonomy classification</text>
+  <text x="62" y="318" class="s">A judge gives each failure one</text>
+  <text x="62" y="340" class="s">known mode, or none, and</text>
+  <text x="62" y="362" class="s">names who is at fault</text>
+  <text x="62" y="393" class="s" style="fill:#4aa8ff">Dig into one mode</text>
+  <path d="M202,388 H328" fill="none" stroke="#4aa8ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-blue)"/>
+  <rect x="62" y="412" width="226" height="34" rx="8" fill="#0d1117" stroke="#4aa8ff" stroke-width="1"/>
+  <text x="175.0" y="434.3" class="b" text-anchor="middle">Taxonomy report</text>
+  <rect x="330" y="236" width="340" height="226" rx="12" fill="#161b22" stroke="#76B900" stroke-width="1.5"/>
+  <text x="348" y="262" class="tag" style="fill:#76B900">DISCOVER (BOTTOM-UP)</text>
+  <text x="348" y="289" class="t">Failure discovery</text>
+  <rect x="348" y="306" width="138" height="32" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="417.0" y="327.3" class="s" text-anchor="middle">Read traces</text>
+  <rect x="514" y="306" width="138" height="32" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="583.0" y="327.3" class="s" text-anchor="middle">Write detectors</text>
+  <rect x="514" y="362" width="138" height="32" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="583.0" y="383.3" class="s" text-anchor="middle">Score them</text>
+  <rect x="348" y="362" width="138" height="32" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="417.0" y="383.3" class="s" text-anchor="middle">Review evidence</text>
+  <text x="500" y="355" class="s" text-anchor="middle" style="fill:#8b949e;font-size:15px">repeat in rounds</text>
+  <path d="M488,322 H512" fill="none" stroke="#76B900" stroke-width="1.5" marker-end="url(#a-green)"/>
+  <path d="M583,340 V360" fill="none" stroke="#76B900" stroke-width="1.5" marker-end="url(#a-green)"/>
+  <path d="M512,378 H488" fill="none" stroke="#76B900" stroke-width="1.5" marker-end="url(#a-green)"/>
+  <path d="M417,360 V340" fill="none" stroke="#76B900" stroke-width="1.5" marker-end="url(#a-green)"/>
+  <rect x="348" y="412" width="304" height="34" rx="8" fill="#0d1117" stroke="#76B900" stroke-width="1"/>
+  <text x="500.0" y="434.3" class="b" text-anchor="middle">Failure cards and detectors</text>
+  <rect x="694" y="236" width="262" height="226" rx="12" fill="#161b22" stroke="#b392f0" stroke-width="1.5"/>
+  <text x="712" y="262" class="tag" style="fill:#b392f0">MEASURE</text>
+  <text x="712" y="289" class="t">Efficiency metrics</text>
+  <text x="712" y="318" class="s">Correct vs incorrect rollouts</text>
+  <text x="712" y="340" class="s">by tokens, context, turns,</text>
+  <text x="712" y="362" class="s">tool use and cost</text>
+  <rect x="712" y="412" width="226" height="34" rx="8" fill="#0d1117" stroke="#b392f0" stroke-width="1"/>
+  <text x="825.0" y="434.3" class="b" text-anchor="middle">Efficiency report</text>
+  <path d="M175,464 V488" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <path d="M480,464 V488" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <path d="M825,464 V488" fill="none" stroke="#8b949e" stroke-width="1.5" marker-end="url(#a-dim)"/>
+  <path d="M520,488 V464" fill="none" stroke="#76B900" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-green)"/>
+  <rect x="44" y="490" width="912" height="72" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="500" y="515" class="tag" text-anchor="middle" style="fill:#8b949e">EXPLORE AND SHARE</text>
+  <text x="175" y="542" class="s" text-anchor="middle">Browse reports and traces</text>
+  <text x="500" y="542" class="s" text-anchor="middle" style="fill:#76B900">Reuse detectors on new runs</text>
+  <text x="825" y="542" class="s" text-anchor="middle">Publish to a shared library</text>
 </svg>
