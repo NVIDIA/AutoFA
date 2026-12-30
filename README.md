@@ -20,8 +20,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/b5a8099452bda17a2c2a8735ac44c40254dc9e52/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/b5a8099452bda17a2c2a8735ac44c40254dc9e52/img/autofa-causes.svg" alt="Illustrative example: 500 failed rollouts separated into six taxonomy categories, led by reasoning (30%), instructions (24%) and context (18%), and 19 sub-categories. The model is at fault for 78%, the task or grader for 13%, and the harness or environment for 9%." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/0829e3d4cb878a5ab77069e40532d0a339a5d0b7/img/autofa-causes-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/0829e3d4cb878a5ab77069e40532d0a339a5d0b7/img/autofa-causes.svg" alt="Illustrative example: 500 failed rollouts separated into six taxonomy categories, led by reasoning (30%), instructions (24%) and context (18%), and 19 sub-categories. The model is at fault for 78%, the task or grader for 13%, and the harness or environment for 9%." width="900">
   </picture>
 </p>
 
@@ -115,8 +115,8 @@ with failure cards, source traces and reports. Classification and the cheating c
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/b5a8099452bda17a2c2a8735ac44c40254dc9e52/img/autofa-overview-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/b5a8099452bda17a2c2a8735ac44c40254dc9e52/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym and Harbor runs can first get an optional preflight cheating check, then two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy failure mode can be explored further with failure discovery. Results are saved as reports and a browsable failure library, and a coding agent can drive every workflow." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/0829e3d4cb878a5ab77069e40532d0a339a5d0b7/img/autofa-overview-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/0829e3d4cb878a5ab77069e40532d0a339a5d0b7/img/autofa-overview.svg" alt="How AutoFA works. Completed NeMo Gym and Harbor runs supply traces, rewards and grader evidence, and your coding agent can run every step. An optional cheating check screens coding rollouts first. Then run one or more analyses: taxonomy classification gives each failure one known mode, or none, and names who is at fault; failure discovery reads traces, writes detectors, scores them and reviews the evidence in rounds, and can start from one classified mode; efficiency metrics compare correct and incorrect rollouts. Finally, browse reports and traces, reuse detectors on new runs, and publish to a shared library." width="900">
   </picture>
 </p>
 
