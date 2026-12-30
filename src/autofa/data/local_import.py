@@ -228,6 +228,12 @@ def import_local_run(
         model_id,
         benchmark,
     ]
+    dispatch = reader_dispatch()
+    reader = dispatch.pick(tree)
+    if reader is None:
+        raise SourceDataError(f"No declared reader recognizes {path}")
+    if reader.name == "harbor":
+        identity.append("harbor-task-groups")
     if efficiency_only:
         identity.append("efficiency")
     store_id = _hash(identity)
@@ -244,8 +250,7 @@ def import_local_run(
     store = root / store_id
     if store.exists() and not force:
         return _import_result(store)
-    dispatch = reader_dispatch()
-    result = dispatch.read(tree)
+    result = reader.read(tree)
     if not result.claimed:
         raise SourceDataError(f"No declared reader recognizes {path}")
     # Source run identity follows bytes, independently of adapter version and cache location.
@@ -292,9 +297,18 @@ def import_local_run(
         write_tables(conversion, tables)
         grader_calls = _grader_index(rollouts, tree._files)
         # Text-heavy reader results are released before exporter/trace hydration begins.
+        groups = (_harbor_analysis_groups(conversion.provenance, tree._files)
+                  if result.reader == "harbor" else [])
         del conversion, rollouts
         compact = staged / ("dataset.parquet" if efficiency_only else "compact.parquet")
         AUTOFA.to_file(RunTables(tables, AUTOFA.reads), run, None, compact)
+        if groups:
+            enriched = staged / "grouped.parquet"
+            pl.scan_parquet(compact).join(
+                pl.DataFrame(groups).lazy(), on=["problem_id", "run_idx"], how="left",
+                validate="m:1", maintain_order="left",
+            ).sink_parquet(enriched)
+            enriched.replace(compact)
         if efficiency_only:
             counts = {"n_rows": pq.ParquetFile(compact).metadata.num_rows}
         else:
@@ -346,6 +360,42 @@ def import_local_run(
     finally:
         if staged.exists():
             shutil.rmtree(staged)
+
+
+def _harbor_analysis_groups(provenance, files):
+    """Use the reader's exact source receipt for each trial, including its storage key."""
+    rows = []
+    for record in provenance:
+        if record["question"] != "rollout.task" or record["input"] != "harbor_trial":
+            continue
+        try:
+            receipt = json.loads(files[record["path"]].read_bytes())
+        except (ValueError, UnicodeError):
+            continue  # The reader already recorded the malformed input.
+        name = receipt.get("task_name") if isinstance(receipt, dict) else None
+        if not name:
+            continue
+        config = receipt.get("config") or {}
+        agent = receipt.get("agent_info") or {}
+        if not isinstance(config, dict) or not isinstance(agent, dict):
+            continue
+        model_info = agent.get("model_info") or {}
+        agent_config = config.get("agent") or {}
+        if not isinstance(model_info, dict) or not isinstance(agent_config, dict):
+            continue
+        task = receipt.get("task_checksum") or (
+            receipt.get("task_id"), receipt.get("source"), config.get("task"),
+        )
+        # Group by experimental settings, excluding trial identity and storage locations.
+        settings = {k: v for k, v in config.items()
+                    if k not in {"trial_name", "trials_dir", "job_id", "task"}}
+        model = model_info.get("name") or agent_config.get("model_name")
+        rows.append({
+            "problem_id": record["task_id"], "run_idx": record["repeat"],
+            "analysis_task": _hash((name, task)),
+            "analysis_condition": f"{model or 'Unknown'} / {_hash((agent, settings))}",
+        })
+    return rows
 
 
 def _metadata_fallback(run, root, *, model_id, benchmark):

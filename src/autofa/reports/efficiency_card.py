@@ -1446,6 +1446,8 @@ def _card_sections(
     groups = attempts["groups"]
     tasks, repeats = attempts["task_id"], attempts["repeat"]
     row_of = {key: row for row, key in enumerate(zip(tasks, repeats, strict=True))}
+    cluster_tasks = attempts.get("analysis_task_id", tasks)
+    cluster_repeats = attempts.get("analysis_repeat", repeats)
     cards = {}
     for card, detector in detectors.items():
         matches = detector.get("matches")
@@ -1478,8 +1480,8 @@ def _card_sections(
                 )
                 split[group].append(number)
                 if group != "other":
-                    clusters[("evalrdl", "", tasks[row])].append(
-                        (repeats[row], number, group == "correct"),
+                    clusters[("evalrdl", "", cluster_tasks[row])].append(
+                        (cluster_repeats[row], number, group == "correct"),
                     )
             shown = {
                 group: _chart_group(
@@ -1489,7 +1491,8 @@ def _card_sections(
             }
             if not shown["card"] or not shown["correct"]:
                 continue
-            test = _problem_cluster_permutation_test(clusters, metric=f"{card}:{name}")
+            test = (_problem_cluster_permutation_test(clusters, metric=f"{card}:{name}")
+                    if attempts.get("compare", True) else None)
             charts[name] = {
                 "label": _chart_label(name, metric_data[name]),
                 "unit": str(metric_data[name].get("unit") or ""),
