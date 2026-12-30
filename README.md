@@ -21,7 +21,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%), drifted off the goal (15%) or deleted a failing test (10%, a new cause found by discovery), the harness dropped a constraint (10%), or the grader rejected a valid answer (15%)." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%), drifted off the goal (15%) or invented a rule (10%, a new cause found by discovery), the harness dropped a constraint (10%), or the grader rejected a valid answer (15%). It then splits the 30% that stopped early: shipped a stub (15%), left the build broken (10%) or deleted the failing test (5%)." width="900">
   </picture>
 </p>
 
@@ -35,6 +35,9 @@ There are two ways to find causes. Use one, or run both on the same data:
   including new ones, and writes reusable detectors for them.
 - **Top-down: taxonomy classification.** A judge gives each failed rollout one known cause from a
   fixed taxonomy.
+
+They also combine: [run discovery on one taxonomy cause](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery)
+to split it further, as the example does with "stopped early".
 
 ## Quick start
 
