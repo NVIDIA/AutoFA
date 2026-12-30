@@ -21,31 +21,43 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/2f77f7b5c54ae06ea6d28b53d5325e52c159f9d1/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/2f77f7b5c54ae06ea6d28b53d5325e52c159f9d1/img/autofa-causes.svg" alt="Example run: 500 failed rollouts separated into six taxonomy categories, led by reasoning (30%), instructions (24%) and context (18%), and 19 sub-categories. The model is at fault for 78%, the task or grader for 13%, and the harness or environment for 9%." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/2f77f7b5c54ae06ea6d28b53d5325e52c159f9d1/img/autofa-causes.svg" alt="Illustrative example: 500 failed rollouts separated into six taxonomy categories, led by reasoning (30%), instructions (24%) and context (18%), and 19 sub-categories. The model is at fault for 78%, the task or grader for 13%, and the harness or environment for 9%." width="900">
   </picture>
 </p>
 
 A reward tells you *that* an agent failed, not *why*. **AutoFA is automated failure analysis for
-models and agent harnesses.** It reads completed **NeMo Gym** or **Harbor** runs and explains the
-failures in two ways:
+models and agent harnesses.** It reads completed **NeMo Gym** and **Harbor** runs and lets you:
 
-- **Bottom-up: failure discovery (default).** Claude Code or Codex mines the traces for recurring
-  causes, including ones no taxonomy lists, and writes reusable Python detectors for them. Best for
-  new benchmarks and unknown causes.
-- **Top-down: taxonomy classification.** A judge gives each failed rollout the best-supported failure
-  mode from a fixed taxonomy and names who is at fault, as in the illustrative example above. It
-  abstains when the evidence supports none. Best for comparing models, harnesses and runs.
+- **Screen first:** flag rollouts where the agent gamed the evaluation.
+- **Discover (bottom-up):** Claude Code or Codex mines the traces for recurring causes and writes
+  reusable Python detectors for them.
+- **Classify (top-down):** a judge gives each failed rollout one mode from a fixed taxonomy, or
+  abstains, and names who is at fault, as in the illustrative example above.
+- **Measure:** compare tokens, context, turns, tool use and cost between correct and incorrect rollouts.
+- **Explore and share:** browse failure cards and source traces, then publish detectors and reuse
+  them on new runs.
+- **Delegate:** describe the goal; your coding agent picks the workflow, runs and monitors it, and
+  explains the findings.
 
-Use either one, or combine them:
-[run discovery on one taxonomy category](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery)
-to find the reasons behind it.
+### Two lenses, one picture
+
+| | Failure discovery | Taxonomy classification |
+|---|---|---|
+| **Direction** | Bottom-up: patterns emerge from the data | Top-down: failures map onto known categories |
+| **Question** | *What keeps going wrong in this run?* | *How are failures distributed across known modes?* |
+| **Output** | Reusable Python detectors with coverage and evidence | One failure mode per rollout, with cited events |
+| **Best for** | New benchmarks, unknown causes, regression detectors | Comparing models, harnesses and runs |
+
+They work best together: discovery finds causes no taxonomy anticipated, and you can
+[start it from one taxonomy category](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery) to dig deeper.
 
 ## Quick start
 
-You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/), a signed-in
+You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and a signed-in
 [Claude Code](https://code.claude.com/docs/en/quickstart) or
-[Codex CLI](https://developers.openai.com/codex/cli/) and, by default, an
-[LLM endpoint](#llm-endpoint). Then choose **one** way to start.
+[Codex CLI](https://developers.openai.com/codex/cli/). LLM judges and detectors also use an
+OpenAI-compatible [endpoint](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoints.md): set it under **Settings > LLM endpoints** and
+store any key as `LLM_API_KEY` in the project `.env`.
 
 ### Option A: ask your coding agent (recommended)
 
@@ -57,22 +69,19 @@ and analyze these runs: <paths to your NeMo Gym or Harbor runs>.
 Aim for eight supported failure modes with high combined recall by end of day.
 ```
 
-Your agent installs AutoFA and registers its driver skill, asks before adding optional readers such as
-LibreOffice, helps choose models and effort, picks the right workflow, monitors progress and
-summarizes the findings. Leave out the goal to set up only. Later, call it with `/autofa-driver` in Claude Code or `$autofa-driver` in
-Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
+Leave out the runs and goal to set up only. Later, call `/autofa-driver` in Claude Code or
+`$autofa-driver` in Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) and
 [driver supervision](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) for monitoring, stopping and cost reporting.
 
 > [!TIP]
-> **No logs yet? Test drive AutoFA on ours.** Paste this instead:
+> **No logs yet? Test drive AutoFA on ours:**
 >
 > ```text
 > Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set up AutoFA,
 > and classify five failures from the example Nemotron 3.5 Super VL run in eval_data.
 > ```
 >
-> Or [open a finished report](https://nvidia.github.io/AutoFA/#dashboard), or follow the
-> [tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) for all the bundled runs.
+> Or browse the [finished reports and tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md).
 
 ### Option B: run it yourself
 
@@ -94,25 +103,12 @@ uv run --no-sync autofa new --input ./eval-results
 uv run --no-sync autofa classify --input ./eval-results
 ```
 
-### LLM endpoint
-
-LLM detectors and the default classification and cheating-check judges use an OpenAI-compatible
-endpoint that you configure under **Settings > LLM endpoints**. If it needs a key, store it as
-`LLM_API_KEY` in the project `.env`. See [LLM endpoints](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoints.md) and
-[configuration](https://github.com/NVIDIA/AutoFA/blob/main/docs/configuration.md). To go without one:
-
-- **Discovery:** set `require_llm_detectors = false` and `classifier_profiles = []` in `autofa.toml`.
-- **Classification:** add `--first-pass agentic --second-pass off`.
-- **Cheating check:** add `--screen-only` (no LLM review).
-
 ### See the results
 
-The home menu and discovery start a local dashboard while AutoFA is open. Open the link it prints
-(default <http://127.0.0.1:8765>) to browse failure cards, source traces and reports. Classification
-and the cheating check write a standalone HTML report instead; see an
-[example classification report](https://nvidia.github.io/AutoFA/#dashboard). **Explore failure library**
-in the menu reopens saved results. See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md)
-for saving, publishing and reusing them. Results persist under `~/.autofa/`.
+Discovery and the home menu start a local dashboard (default <http://127.0.0.1:8765>) with failure
+cards, source traces and reports. Classification and the cheating check write an HTML report
+([example](https://nvidia.github.io/AutoFA/#dashboard)). Results persist under `~/.autofa/`; see the
+[failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md) for saving, publishing and reusing them.
 
 ## Workflows
 
@@ -126,28 +122,13 @@ for saving, publishing and reusing them. Results persist under `~/.autofa/`.
 | Workflow | What it answers | Start it with | Guide |
 |---|---|---|---|
 | **Preflight check: cheating** (optional, runs first) | Did the agent look up the answer or tamper with the grader? | `autofa preflight cheating` | [Preflight cheating checks](https://github.com/NVIDIA/AutoFA/blob/main/docs/cheating-check.md) |
-| **Failure discovery** (default) | Which recurring mechanisms cause failures, and how many rollouts does each explain? | **New analysis**, `autofa new` | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) · [Detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md) |
+| **Failure discovery** | Which recurring mechanisms cause failures, and how many rollouts does each explain? | **New analysis**, `autofa new` | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) · [Detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md) |
 | **Efficiency metrics** (alongside or after discovery) | How do correct and incorrect rollouts differ in tokens, context, turns, tools and estimated cost? | **Analysis settings > Analyses to run** | [Efficiency metrics](https://github.com/NVIDIA/AutoFA/blob/main/docs/efficiency.md) |
 | **Taxonomy classification** | Which known failure mode does each failed rollout belong to? | **Classify failures by taxonomy**, `autofa classify` | [Taxonomy classification](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md) |
 | **Rubric detection** | Is a versioned behavior criterion visibly present, independent of the evaluation outcome? | `autofa detect` | [Rubric detectors](https://github.com/NVIDIA/AutoFA/blob/main/docs/modular-detectors.md) |
 
-For unattended or reproducible discovery and classification, describe the job in a YAML file and use
-[batch mode](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md#batch-runs):
-
-```yaml
-# my-analysis.yaml
-version: 2
-source:
-  local_folder: ./eval-results
-```
-
-```bash
-uv run --no-sync autofa run --config my-analysis.yaml
-```
-
-Classifications cite the evidence behind them, and detectors are
-[scored](https://github.com/NVIDIA/AutoFA/blob/main/docs/metrics.md) on precision, coverage and whether flagged rollouts really show the
-claimed cause. See [what AutoFA found](https://huggingface.co/blog/nvidia/autofa) in the launch evaluation.
+For unattended or reproducible runs, describe the job in YAML and use
+[batch mode](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md#batch-runs): `autofa run --config my-analysis.yaml`.
 
 ## Documentation
 
