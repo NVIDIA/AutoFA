@@ -384,10 +384,27 @@ def test_pick_primary_bucket_categorical_skips_ok_pass():
     assert (primary["bucket"], primary["precision"]) == ("abandoned_plan", pytest.approx(1.0))
 
 
-@pytest.mark.parametrize("negative", [False, "ok", None])
+@pytest.mark.parametrize("negative", [False, "ok", None, 0, 0.0, -0.0])
 def test_pick_primary_bucket_does_not_promote_only_negative_predictions(negative):
     buckets = _bucket_rows([negative] * 4, [False, False, True, True])
     assert pick_primary_bucket(buckets) is None
+
+
+def test_numeric_zero_predictions_share_one_negative_bucket():
+    buckets = _bucket_rows([0, 0.0, -0.0], [False, True, True])
+    assert [(row["bucket"], row["n"]) for row in buckets] == [("0", 3)]
+    assert pick_primary_bucket(buckets) is None
+
+    # A categorical string label keeps its exact text and fire-side meaning.
+    buckets = _bucket_rows(["0.0"] * 2, [False, True])
+    assert [row["bucket"] for row in buckets] == ["0.0"]
+
+
+def test_pick_primary_bucket_keeps_positive_label_beside_float_zero():
+    preds = [0.0] * 4 + ["flagged"] * 2
+    labels = [False, False, True, True, False, True]
+    primary = pick_primary_bucket(_bucket_rows(preds, labels))
+    assert primary["bucket"] == "flagged"
 
 
 def test_truthy_bucket_selection_matches_boolean_fires():
@@ -589,6 +606,47 @@ def test_library_load_marks_legacy_pass_only_rates_unavailable():
         "scores": dict(no_cells),
     })
     assert fn.scores == no_cells
+
+
+def test_library_load_marks_legacy_float_zero_scores_stale():
+    """Scores saved before float zero joined the negative bucket can carry
+    a fire-side "0.0" primary bucket. The label alone cannot prove whether
+    it was numeric zero or a categorical string, so loading marks the
+    evaluation stale for one rescore instead of rewriting the bucket."""
+    for label in ("0.0", "-0.0"):
+        legacy = {
+            "evaluated": True, "bucket": label,
+            "buckets": [{"bucket": label, "n": 4}],
+        }
+        fn = FeatureFunction.from_dict({
+            "name": "legacy_float_zero", "description": "d",
+            "source": CONTENT_ONLY, "scores": dict(legacy),
+        })
+        assert fn.scores["evaluation_stale"] is True
+        assert fn.scores["bucket"] == label
+
+    # Current scoring stamps the bucket-rule version, so a categorical
+    # "0.0" that survives rescoring stays reusable on the next load.
+    current = {
+        "evaluated": True, "bucket": "0.0", "bucket_rule_version": 1,
+        "buckets": [{"bucket": "0.0", "n": 4}],
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "categorical_zero", "description": "d",
+        "source": CONTENT_ONLY, "scores": dict(current),
+    })
+    assert fn.scores == current
+
+    # Saved scores without a float-zero bucket load unchanged.
+    ordinary = {
+        "evaluated": True, "bucket": "flagged",
+        "buckets": [{"bucket": "flagged", "n": 2}, {"bucket": "0", "n": 2}],
+    }
+    fn = FeatureFunction.from_dict({
+        "name": "ordinary", "description": "d", "source": CONTENT_ONLY,
+        "scores": dict(ordinary),
+    })
+    assert fn.scores == ordinary
 
 
 def test_pareto_front_keeps_non_dominated_points():

@@ -34,7 +34,8 @@ _SCORE_KEYS = (
     "evaluated", "evaluation_stale", "evaluation_scope_complete",
     "evaluation_checkpoint_complete", "eval_mode",
     "evaluation_claim_hash", "evaluation_run_id", "evaluation_context",
-    "evaluation_execution_version", "evaluation_item_ids", "sampled", "sample_n",
+    "evaluation_execution_version", "bucket_rule_version", "evaluation_item_ids",
+    "sampled", "sample_n",
     "sample_frame_n", "n_items", "n_scored", "n_unresolved", "n_flagged", "n_rows_scored",
     "errors", "n_errors", "n_insufficient", "evaluation_complete",
     "dataset_evaluation_complete", "parent_errors", "eval_truncated", "metrics_scope",
@@ -53,6 +54,10 @@ _SCORE_KEYS = (
 
 def _score_fingerprint(scores: dict) -> str:
     values = {key: scores.get(key) for key in _SCORE_KEYS}
+    # Scores saved before bucket-rule versioning have no version to bind;
+    # hashing the absent key would invalidate their skip receipts.
+    if values["bucket_rule_version"] is None:
+        del values["bucket_rule_version"]
     # Claim projection may explicitly write False where the raw save omitted it.
     values["behavior_judgment_stale"] = bool(scores.get("behavior_judgment_stale"))
     return fingerprint(values)

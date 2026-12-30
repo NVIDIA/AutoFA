@@ -206,6 +206,37 @@ def truthy_bucket(value: Any) -> bool:
     return not is_negative_bucket_label(value)
 
 
+# Version 1 canonicalises float zero into the negative "0" bucket. Saved
+# scores without this version predate that rule, so a stored "0.0" bucket
+# cannot be told apart from a categorical string label on load.
+BUCKET_RULE_VERSION = 1
+
+
+def _bucket_key(pred: Any) -> str:
+    """Bucket label for a detector prediction.
+
+    Numeric zero is negative polarity, so float zero shares the integer
+    zero bucket instead of becoming a fire-side "0.0" label. String labels
+    keep their exact text, including a categorical "0.0".
+    """
+    if isinstance(pred, float) and pred == 0:
+        return "0"
+    return str(pred)
+
+
+def has_legacy_float_zero_bucket(scores: Mapping[str, Any]) -> bool:
+    """True for saved scores that may carry a pre-fix float-zero bucket."""
+    if scores.get("bucket_rule_version") == BUCKET_RULE_VERSION:
+        return False
+    labels = {scores.get("bucket")}
+    buckets = scores.get("buckets")
+    if isinstance(buckets, list):
+        labels.update(
+            row.get("bucket") for row in buckets if isinstance(row, Mapping)
+        )
+    return bool(labels & {"0.0", "-0.0"})
+
+
 def selected_bucket(scores: Mapping[str, Any]) -> tuple[Any, str]:
     """Resolve the selected operating point without treating its name as a wildcard.
 
@@ -354,7 +385,7 @@ class StreamingBucketAccumulator:
         else:
             self.n_pass_total += w
             self._pass_weights.append(w)
-        key = str(pred)
+        key = _bucket_key(pred)
         cell = self._counts.setdefault(key, [0.0, 0.0])
         self._weights.setdefault(key, []).append(w)
         if fail:
