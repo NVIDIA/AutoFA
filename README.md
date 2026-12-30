@@ -21,13 +21,15 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 200 failed rollouts all say tests failed. AutoFA separates them by cause, then into sub-types that add up to 100% of each cause. Model stopped early, 30%: 45% shipped a stub, 35% left the build broken, 20% deleted the failing test. Model ignored a tool error, 20%: 50% reported success anyway, 30% stuck to the old plan, 20% overlooked a warning. Model drifted off the goal, 15%: 40% fixed a different bug, 30% forgot a stated limit, 30% chased the latest error. Model invented a rule, 10%: 45% borrowed from other code, 30% assumed a convention, 25% added a stricter check. Harness dropped a constraint, 10%: 40% compaction cut the reason, 35% summary cut an edge case, 25% compaction cut a limit. Grader rejected a valid answer, 15%: 50% required one exact order, 30% required exact wording, 20% required exact rounding." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="AutoFA classification of failed ShellBench rollouts, by category and sub-category. 1,807 failed rollouts from 19 models in 5 agent harnesses. Instructions, 47% of failures. Of these: Instruction-following failure 65%, Instruction-grader mismatch 30%, Over-initiative 2%, 2 others 3%. Reasoning, 39% of failures. Of these: Invalid inference 40%, Correct rule, wrong scope 27%, Unsupported premise or constraint 22%, 2 others 11%. Local environment, 7% of failures. Of these: Observation failure 99%, Recovery failure 1%. Tool use, 3% of failures. Of these: Suboptimal arguments 53%, Tool feedback neglect 44%, 2 others 3%. Everything else, 4% of failures. Of these: Quantity or relation misread 36%, Subagent communication failure 23%, State tracking failure 13%, 6 others, or no cause found 28%. Instruction-grader mismatch is the fault of the task, not the model." width="900">
   </picture>
 </p>
 
 A reward tells you *that* an agent failed, not *why*. **AutoFA is automated failure analysis for
 models and agent harnesses.** It reads completed **NeMo Gym**, **Harbor** or **EvalRDL** runs and
-separates the failures by cause, as in the illustrative run above.
+separates the failures by cause. The chart above is real output: AutoFA's taxonomy classification of a
+sample of 1,807 failed [ShellBench](https://arxiv.org/abs/2611.32946) rollouts
+([download the report](https://github.com/NVIDIA/AutoFA/raw/refs/heads/main/eval_data/example_reports/shellbench.html)).
 
 There are two ways to find causes. Use one, or run both on the same data:
 
@@ -37,8 +39,8 @@ There are two ways to find causes. Use one, or run both on the same data:
   from a fixed taxonomy and names who is at fault, or abstains when the evidence supports none.
 
 They also combine. [Run discovery on one taxonomy cause](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#continue-with-failure-discovery)
-to find the reasons behind it, then add them to a [custom taxonomy](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#proposing-a-failure-mode)
-as sub-types. Each classified failure then gets exactly one, as in the example above.
+to find the reasons behind it, then add them to a
+[custom taxonomy](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md#proposing-a-failure-mode).
 
 ## Quick start
 
