@@ -21,15 +21,14 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="AutoFA classification of failed ShellBench rollouts, by category and sub-category. 1,807 failed rollouts from 19 models in 5 agent harnesses. Instructions, 47% of failures. Of these: Instruction-following failure 65%, Instruction-grader mismatch 30%, Over-initiative 2%, 2 others 3%. Reasoning, 39% of failures. Of these: Invalid inference 40%, Correct rule, wrong scope 27%, Unsupported premise or constraint 22%, 2 others 11%. Local environment, 7% of failures. Of these: Observation failure 99%, Recovery failure 1%. Tool use, 3% of failures. Of these: Suboptimal arguments 53%, Tool feedback neglect 44%, 2 others 3%. Everything else, 4% of failures. Of these: Quantity or relation misread 36%, Subagent communication failure 23%, State tracking failure 13%, 6 others, or no cause found 28%. Instruction-grader mismatch is the fault of the task, not the model." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Example numbers for 500 failed rollouts, using the categories and failure modes in AutoFA taxonomy v1. Reasoning, 30% of failures. Of these: Invalid inference 41%, Correct rule, wrong scope 27%, Unsupported premise or constraint 19%, Rule or quantity substituted 13%. Instructions, 24% of failures. Of these: Instruction-following failure 43%, Satisficing 31%, Instruction-grader mismatch 17%, Over-initiative 9%. Context, 18% of failures. Of these: State tracking failure 53%, Goal drift 28%, Context rationale erosion 19%. Tool use, 15% of failures. Of these: Tool feedback neglect 42%, Suboptimal arguments 30%, Incorrect tool selection 18%, Tool mistranslation 10%. Incorrect grading, 9% of failures. Of these: Valid equivalent answer rejected 70%, Incorrect reference 30%. External environment, 4% of failures. Of these: Service failure 71%, Stale state delivery 29%. The task or its grader is at fault for instruction-grader mismatch and incorrect grading. The harness or environment is at fault for context rationale erosion, tool mistranslation, service failure and stale state delivery. The model is at fault for the rest." width="900">
   </picture>
 </p>
 
 A reward tells you *that* an agent failed, not *why*. **AutoFA is automated failure analysis for
 models and agent harnesses.** It reads completed **NeMo Gym**, **Harbor** or **EvalRDL** runs and
-separates the failures by cause. The chart above is real output: AutoFA's taxonomy classification of a
-sample of 1,807 failed [ShellBench](https://arxiv.org/abs/2611.32946) rollouts
-([download the report](https://github.com/NVIDIA/AutoFA/raw/refs/heads/main/eval_data/example_reports/shellbench.html)).
+separates the failures by cause. The chart above is an illustrative example that follows AutoFA's
+[built-in taxonomy](https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md).
 
 There are two ways to find causes. Use one, or run both on the same data:
 
@@ -66,10 +65,10 @@ Your agent installs AutoFA, picks the right workflow, monitors progress and summ
 >
 > ```text
 > Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set up AutoFA,
-> and classify five failures from the example ShellBench runs in eval_data.
+> and classify five failures from the example Nemotron 3.5 Super VL run in eval_data.
 > ```
 >
-> The repo also includes LiveCodeBench runs for Inkling-Small, GLM-5.3-Flash and Nemotron 3.5 Super VL.
+> The repo includes LiveCodeBench runs for Nemotron 3.5 Super VL, GLM-5.3-Flash and Inkling-Small.
 > Prefer the command line? Follow the [tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md). Just looking?
 > [Open a finished report](https://nvidia.github.io/AutoFA/#dashboard) in your browser.
 
