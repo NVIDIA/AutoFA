@@ -34,7 +34,8 @@ from autofa.data.source_normalization import _validate_identities, normalize_eve
 from autofa.data.source_request_references import attach_event_requests
 
 # Version 6 snapshots trusted inline/source-field artifacts into immutable local stores.
-IMPORT_VERSION = 6
+# Version 7 reads ATIF-v1.8 trajectories, which version 6 stored without events.
+IMPORT_VERSION = 7
 LIBRARY_REVISION = "f88df243c3d19a01b01305df0c3a512f71cb91d9"
 _METADATA = {"eval_metadata.json", "metadata.yaml", "run_config.yml", "results.yml"}
 
