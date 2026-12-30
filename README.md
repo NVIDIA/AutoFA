@@ -76,7 +76,7 @@ Codex. See [agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-s
 
 ### Option B: run it yourself
 
-Install AutoFA and open its home menu:
+Install AutoFA, then choose **New analysis** in its home menu:
 
 ```bash
 git clone https://github.com/NVIDIA/AutoFA.git
@@ -84,13 +84,6 @@ cd AutoFA
 uv sync --python 3.12 --inexact
 uv run --no-sync autofa
 ```
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/welcome_screen-dark.png">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/welcome_screen.png" alt="AutoFA home menu in the terminal" width="520">
-  </picture>
-</p>
 
 Or go straight to a task:
 
