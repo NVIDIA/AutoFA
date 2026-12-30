@@ -125,6 +125,33 @@ def test_duplicate_item_ids_are_not_double_counted():
     sample = res.allocate(target_n=100, min_per_stratum=1)
     # A repeated id is scored once, so it must appear once in the sample.
     assert len(sample.item_ids) == len(set(sample.item_ids)) == 10
+    # It must also count once in the frame and population: counting repeats
+    # inflates this stratum's weight against strata without duplicates.
+    assert sample.frame_n == sample.sample_n == 10
+    assert sample.strata["dup|fail"] == {
+        "population": 10.0, "sampled": 10.0, "weight": 1.0,
+    }
+    assert sum(sample.weights.values()) == pytest.approx(10.0)
+    assert sample.is_census()
+
+
+def test_duplicate_item_id_in_another_stratum_is_an_identity_collision():
+    res = StratifiedReservoir(per_stratum_cap=50, seed=5)
+    _fill(res, "a|fail", 10, "x")
+    # Same ids under a different stratum must not silently drop a stratum.
+    with pytest.raises(ValueError, match="two strata"):
+        _fill(res, "b|pass", 10, "x")
+    assert res.frame_n == 10  # raised before any state changed
+
+
+def test_reweight_ignores_duplicate_scored_ids():
+    res = StratifiedReservoir(per_stratum_cap=50, seed=5)
+    _fill(res, "a|fail", 10, "a")
+    sample = res.allocate(target_n=100, min_per_stratum=1)
+    sample.reweight(sample.item_ids * 2)
+    assert sample.sample_n == len(sample.item_ids) == 10
+    assert sample.strata["a|fail"]["sampled"] == 10.0
+    assert sum(sample.weights.values()) == pytest.approx(10.0)
 
 
 def test_reservoir_is_uniform_within_a_stratum():
@@ -262,6 +289,69 @@ def test_unresolved_bounds_preserve_unequal_weights_and_parent_subset():
     assert within.unresolved_bounds(parent_scores)["fpr"] == pytest.approx([0, 17 / 22])
     assert overall.abstention_bounds(global_scores)["recall"] == pytest.approx([2 / 18, 15 / 18])
     assert {row["bucket"] for row in overall.finalize()} == {"True", "False"}
+
+
+def test_within_lift_uses_weighted_parent_fail_rate():
+    within = StreamingBucketAccumulator()
+    # 10 sampled rows stand in for 1000 parent rows, half of them failures.
+    for _ in range(5):
+        within.update(True, is_correct=False, weight=100)
+    for _ in range(5):
+        within.update(False, is_correct=True, weight=100)
+    # Precision 0.8 against a 0.5 parent fail rate is lift 1.6, not 0.016.
+    assert tools_eval._within_parent_lift(0.8, within) == pytest.approx(1.6)
+
+    # Unequal stratum weights: raw rate would be 0.25, weighted rate is 0.5.
+    stratified = StreamingBucketAccumulator()
+    stratified.update(True, is_correct=False, weight=300)
+    for _ in range(3):
+        stratified.update(False, is_correct=True, weight=100)
+    assert tools_eval._within_parent_lift(0.8, stratified) == pytest.approx(1.6)
+
+    unweighted = StreamingBucketAccumulator()
+    for _ in range(5):
+        unweighted.update(True, is_correct=False)
+    for _ in range(5):
+        unweighted.update(False, is_correct=True)
+    assert tools_eval._within_parent_lift(0.8, unweighted) == pytest.approx(1.6)
+    assert tools_eval._within_parent_lift(0.8, StreamingBucketAccumulator()) == 0.0
+
+
+def test_streaming_within_lift_uses_weighted_parent_fail_rate(tmp_path, monkeypatch):
+    """The production caller must use the weighted parent totals too.
+
+    Each benchmark stratum is homogeneous, so the weighted estimates are
+    exact whichever rows the panel picks: the parent fires on all 200 rows
+    (100 failures, 100 passes) and the child fires on 80 failures and 20
+    passes. Precision 0.8 over a 0.5 parent fail rate is lift 1.6; dividing
+    the weighted failure total by the raw sampled row count would give 0.16.
+    """
+    monkeypatch.setenv("AUTOFA_HOME", str(tmp_path))
+    parent = _llm_flag()
+    child = FeatureFunction(
+        name="child", description="local child", explains=parent.name,
+        source="def child(item, llm_client=None):\n"
+               "    return 'CHILD' in (item.get('response_text') or '')\n",
+    )
+    rt = _runtime(tmp_path, monkeypatch, sample=20, workers=2,
+                  functions=[parent, child], n=200)
+    groups = [("child-fail", False, "BAD CHILD", 80),
+              ("parent-fail", False, "BAD", 20),
+              ("child-pass", True, "BAD CHILD", 20),
+              ("parent-pass", True, "BAD", 80)]
+    rt.dataset = _FakeEvalDataset([
+        {"model_id": "m", "benchmark": benchmark, "problem_id": f"{benchmark}-{i}",
+         "run_idx": 0, "is_correct": is_correct, "response_text": text,
+         "_item_id": f"{benchmark}-{i}"}
+        for benchmark, is_correct, text, count in groups
+        for i in range(count)
+    ])
+    result = tools_eval._evaluate_streaming(
+        [child], chunk_size=50, within=parent.name, llm_capped=True)
+    assert result["ok"], result
+    assert child.scores["within_parent_sampled"] is True
+    assert child.scores["within_precision"] == pytest.approx(0.8)
+    assert child.scores["within_lift"] == pytest.approx(1.6)
 
 
 # Detector classification.

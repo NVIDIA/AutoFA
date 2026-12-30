@@ -572,6 +572,39 @@ def test_library_load_recovers_adjacent_active_seed_ledger_without_writing_sourc
             for p in source.iterdir()} == files_before
 
 
+@pytest.mark.parametrize("payload", [
+    {},
+    {"model_id": "m", "benchmark": "b"},
+    {"functions": "not-a-list"},
+    {"functions": [42]},
+    [1, 2],
+    ["aliases", "revisions"],
+])
+def test_library_load_rejects_non_library_json_without_mutating_live_library(
+    empty_rt, tmp_path, payload,
+):
+    empty_rt.library.upsert(detector("shared", "keep-this-version"))
+    empty_rt.persist_library()
+    live = empty_rt.library
+    before = deepcopy(live)
+    library_before = empty_rt.working_library_path().read_bytes()
+    path = tmp_path / "not-a-library.json"
+    path.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match="failure library"):
+        tools_library.library_load(str(path))
+
+    assert empty_rt.library is live and empty_rt.library == before
+    assert empty_rt.working_library_path().read_bytes() == library_before
+
+
+def test_library_load_still_accepts_saved_empty_library(empty_rt, tmp_path):
+    path = tmp_path / "empty-library.json"
+    FunctionLibrary().save(path)
+
+    assert tools_library.library_load(str(path))["ok"]
+
+
 def _import_seed(empty_rt, *functions):
     empty_rt.library.upsert(detector("shared", "keep-this-version"))
     empty_rt.persist_library()

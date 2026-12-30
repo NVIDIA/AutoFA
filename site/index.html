@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<!--
+  SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050607">
+<title>AutoFA: Automated failure analysis for models and agent harnesses</title>
+<meta name="description" content="AutoFA reads completed evaluation runs and explains why agents failed, using bottom-up failure discovery and top-down taxonomy classification.">
+<style>
+  :root {
+    --g: 118,185,0; --gl: 139,226,52; --hi: 255,255,255;
+    --bg:#050607; --ink:#f2f4f7; --muted:#98a2ad; --dim:#7d8791;
+    --line: rgba(var(--hi),.10);
+    --card: linear-gradient(180deg,#0c0e12,#07080a);
+    --serif:"Source Serif 4","Iowan Old Style","Palatino Linotype",Georgia,serif;
+    --sans:"DM Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box} html{scroll-behavior:smooth;scroll-padding-top:72px}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  a{color:rgb(var(--gl));text-decoration:none} a:hover{text-decoration:underline}
+  code,pre{font-family:var(--mono)}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+
+  /* animated background */
+  .bg{position:fixed;inset:0;z-index:-1;overflow:hidden;background:var(--bg)}
+  .bg i{position:absolute;border-radius:50%;filter:blur(110px);opacity:.1;animation:drift 22s ease-in-out infinite alternate}
+  .bg i:nth-child(1){width:520px;height:520px;background:rgb(var(--g));top:-160px;left:-120px}
+  .bg i:nth-child(2){width:460px;height:460px;background:#0a5c4a;top:30vh;right:-160px;animation-duration:28s;animation-delay:-6s}
+  .bg i:nth-child(3){width:420px;height:420px;background:#274a0a;bottom:-180px;left:30vw;animation-duration:25s;animation-delay:-12s}
+  @keyframes drift{to{transform:translate(90px,70px) scale(1.15)}}
+  #spot{position:absolute;width:520px;height:520px;margin:-260px 0 0 -260px;border-radius:50%;pointer-events:none;background:radial-gradient(circle,rgba(var(--g),.13),transparent 62%);transition:opacity .3s;opacity:0}
+
+  /* nav */
+  nav{position:sticky;top:0;z-index:10;background:rgba(5,6,7,.7);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  nav .wrap{display:flex;align-items:center;gap:22px;height:58px;overflow-x:auto;white-space:nowrap}
+  nav a{color:var(--muted);font-size:14px} nav a:hover{color:var(--ink);text-decoration:none}
+  nav a.brand{color:var(--ink);font-weight:700;margin-right:auto;display:block}
+  nav a.brand b{color:rgb(var(--gl))} nav a.gh{border:1px solid var(--line);padding:5px 12px;border-radius:99px;color:var(--ink)}
+  nav a.active{color:var(--ink)}
+
+  /* hero */
+  .hero{position:relative;text-align:center;padding:26px 0 0;min-height:max(calc(100svh - 58px),820px);display:flex;flex-direction:column;overflow:hidden}
+  #field{position:absolute;inset:0;width:100%;height:100%}
+  #hero-copy,#stage,#hero-foot{position:relative;z-index:1} #hero-copy,#stage{pointer-events:none} #hero-copy a,#stage .panel{pointer-events:auto}
+  #stage{flex:1 1 0;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(230px,310px) minmax(0,1fr) minmax(320px,390px);gap:26px;padding:18px 28px 10px;min-height:400px;text-align:left}
+  #gap{min-height:0}
+  .panel{align-self:center;max-height:100%;overflow:auto;opacity:0;visibility:hidden;transition:opacity .6s,visibility .6s;scrollbar-width:thin;scrollbar-color:#2a2f36 transparent}
+  [data-stage="2"] #tree,[data-stage="3"] .panel{opacity:1;visibility:visible}
+  #tree{font:12px/1.35 var(--mono)} #tree .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #tree .root{color:#fff;font:430 27px/1.1 var(--serif);margin-bottom:8px} #tree .root span{display:block;margin-top:5px;font:12px var(--mono);color:var(--muted)}
+  #tree .group{color:rgb(var(--c));margin:9px 0 2px;font-weight:600} #tree .group span,#tree .ct{color:var(--dim);font-weight:400}
+  #tree .row{display:flex;gap:10px;justify-content:space-between;width:100%;text-align:left;font:inherit;color:var(--muted);background:none;border:0;border-left:1px solid rgba(var(--c),.35);padding:3px 8px 3px 14px;cursor:pointer;transition:background .2s,color .2s}
+  #tree .row:hover{color:var(--ink);background:rgba(var(--c),.08)} #tree .row[aria-pressed=true]{color:#fff;background:rgba(var(--c),.16);border-left:2px solid rgb(var(--c));padding-left:13px}
+  #tree .row[aria-pressed=true] .ct{color:rgb(var(--c))}
+  #diag{height:100%;max-height:520px;display:flex;flex-direction:column;overflow:hidden;background:rgba(8,10,12,.93);border:1px solid rgba(var(--c,139,226,52),.4);border-radius:12px}
+  .dh{padding:13px 16px 11px;border-bottom:1px solid var(--line)} .dh b{display:block;color:rgb(var(--c));font-size:16px;line-height:1.3} .dh small{font:12px var(--mono);color:var(--dim)}
+  .db{flex:1;overflow:auto;padding:12px 16px;scrollbar-width:thin;scrollbar-color:#2a2f36 transparent}
+  .part{margin-bottom:13px;overflow-wrap:anywhere} .part small{display:block;font:11.5px var(--mono);color:var(--dim);margin-bottom:2px} .part p{margin:0;font-size:14px;line-height:1.45;color:#cdd3da}
+  .story{margin:0 0 14px;font:500 20px/1.3 var(--serif);color:#fff;text-wrap:balance} .db .src{font:11.5px var(--mono);color:var(--dim)}
+  .part.cause p{color:var(--ink);font-weight:600} .part.ev{border-left:1px solid var(--line);padding-left:12px;margin-left:3px} .part.here{border-left:2px solid rgb(255,100,82)} .part.here small{color:rgb(255,130,112)}
+  .part code{display:block;margin-top:6px;font-size:12px;line-height:1.5;color:#cfe9b0;background:#050607;border:1px solid var(--line);border-radius:6px;padding:7px 9px;white-space:pre-wrap}
+  .dn{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-top:1px solid var(--line);font:12px var(--mono);color:var(--dim)}
+  .dn button,#play{font:12px var(--mono);color:var(--ink);background:none;border:1px solid var(--line);border-radius:99px;padding:6px 13px;cursor:pointer} .dn button:hover,#play:hover{border-color:rgba(var(--gl),.6)} .dn button:disabled{opacity:.35;cursor:default}
+  #tip{position:absolute;left:0;top:0;z-index:3;pointer-events:none;opacity:0;font:12px var(--mono);white-space:nowrap;color:var(--ink);background:rgba(5,6,7,.94);border:1px solid rgba(var(--c,139,226,52),.6);border-radius:7px;padding:5px 10px} #tip.show{opacity:1}
+  #hero-foot{padding:2px 24px 14px}
+  #caption{max-width:900px;min-height:48px;margin:0 auto 10px;color:var(--muted);font-size:16px;line-height:1.5;display:block} #caption b{color:var(--ink)}
+  .ctl{display:flex;flex-wrap:wrap;gap:10px 14px;justify-content:center;align-items:center}
+  .seg{display:inline-flex;gap:3px;border:1px solid var(--line);border-radius:99px;padding:4px;background:rgba(5,6,7,.75)}
+  .seg button{font:12px var(--mono);color:var(--muted);background:none;border:0;border-radius:99px;padding:7px 12px;cursor:pointer;white-space:nowrap} .seg button:hover{color:var(--ink)} .seg button[aria-pressed=true]{background:rgba(var(--g),.24);color:rgb(var(--gl))}
+  .fine{margin:9px auto 0;max-width:1000px;font-size:12.5px;line-height:1.5;color:var(--dim)} .fine a{color:var(--muted);text-decoration:underline}
+  :focus-visible{outline:2px solid rgb(var(--gl));outline-offset:2px}
+  .pill{display:inline-flex;gap:8px;align-items:center;border:1px solid rgba(var(--g),.4);background:rgba(var(--g),.08);color:rgb(var(--gl));border-radius:99px;padding:5px 14px;font:12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+  .pill:before{content:"";width:7px;height:7px;border-radius:50%;background:rgb(var(--gl));box-shadow:0 0 10px rgb(var(--gl));animation:pulse 2s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+  h1{font:430 clamp(36px,4.6vw,62px)/1.08 var(--serif);letter-spacing:-.02em;margin:12px 0 8px;padding-bottom:.08em;background:linear-gradient(180deg,#fff 30%,#aeb6c2);-webkit-background-clip:text;background-clip:text;color:transparent}
+  h1 i{font-weight:700}
+  .grad{background:linear-gradient(100deg,#fff 10%,rgb(var(--gl)) 55%,#4fd1a5 95%);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 8s linear infinite}
+  @keyframes shine{to{background-position:200% center}}
+  .sub{max-width:900px;margin:0 auto 18px;padding:0;color:var(--muted);font-size:17px;line-height:1.5}
+  .btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .btn{padding:11px 22px;border-radius:99px;border:1px solid var(--line);color:var(--ink);font-weight:600;transition:.2s}
+  .btn:hover{text-decoration:none;border-color:rgba(var(--g),.6);transform:translateY(-2px)}
+  .btn.primary{background:#f2f4f7;color:#08090b;border-color:transparent}
+
+
+  /* sections */
+  section.sec{padding:130px 0 20px}
+  h2{font:430 clamp(30px,4.6vw,48px)/1.1 var(--serif);letter-spacing:-.015em;margin:10px 0 14px}
+
+  .reveal{opacity:0;transform:translateY(26px);transition:opacity .7s ease,transform .7s ease}
+  .reveal.in{opacity:1;transform:none}
+
+  .sec{text-align:center} .sec>h2{margin-bottom:44px} .mid{text-align:center} .sec .flow,.sec .fp,.sec #browser,.sec .term,.sec .split,.sec .uses{text-align:left}
+  .note{font-size:13px;color:var(--dim);margin:16px 0 0} .note a{color:var(--muted);text-decoration:underline}
+
+  /* film */
+  .film{position:relative;max-width:1040px;margin:34px auto 0} main .film.bleed{margin-inline:calc(50% - min(520px,50vw - 24px))} .film video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:16px;border:1px solid rgba(var(--g),.35);background:#050607;box-shadow:0 30px 90px rgba(var(--g),.1)}
+  #film-play{position:absolute;left:50%;top:80%;margin:-46px;width:92px;height:92px;border:0;border-radius:50%;background:#f2f4f7;cursor:pointer;box-shadow:0 10px 50px #000;transition:transform .2s} #film-play:hover{transform:scale(1.07)} #film-play svg{width:42px;height:42px;display:block;margin:auto;fill:#08090b} .film.on #film-play{display:none}
+
+  @media (max-width:760px){#film-play{width:56px;height:56px;margin:-28px} #film-play svg{width:28px;height:28px}}
+
+  .chs{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:22px 0 0} .chs button{font:14px var(--sans);color:var(--muted);background:none;border:1px solid transparent;border-radius:99px;padding:8px 15px;cursor:pointer} .chs button:hover{color:var(--ink)} .chs button[aria-pressed=true]{color:rgb(var(--gl));border-color:rgba(var(--gl),.5)} .chs i{width:1px;background:var(--line);margin:6px 10px}
+
+  /* drag to compare */
+  #flow-discovery{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr)}
+  .split{display:grid;grid-template-columns:minmax(0,1fr) 206px;grid-template-rows:auto 1fr;gap:12px 22px;align-self:center} .sl{grid-column:1;display:flex;align-items:baseline;gap:10px;transition:opacity .2s} .sl b{font:430 30px/1 var(--serif);color:#aab3bd} .sl span{font-size:15px}
+  .sf{grid-column:1;position:relative;min-width:0;height:226px} #dots{position:absolute;inset:0;width:100%;height:100%} #line{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;pointer-events:none} #line:after{content:"↔";position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px;border-radius:50%;background:#fff;color:#08090b;font:600 16px/33px var(--sans);text-align:center;box-shadow:0 4px 24px #000}
+  #drag{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y} .sf:focus-within:has(:focus-visible){outline:2px solid rgb(var(--gl));outline-offset:8px;border-radius:4px}
+  .sr2{grid-column:2;grid-row:1/3;display:grid;gap:8px;align-content:center;transition:opacity .2s} .sr2>div{display:grid;grid-template-columns:46px 1fr;gap:10px;align-items:center;border-left:3px solid rgb(var(--c));padding:4px 0 4px 12px} .sr2 b{font:430 24px/1.1 var(--serif);color:rgb(var(--c))} .sr2 span{font-size:14px;line-height:1.3} .sr2 .s b{font-size:19px} .sr2 .s span{color:#c3cad1}
+  .fl.down{display:block;width:1px;height:30px;margin:8px auto} .fl.down:before{right:-3px;top:auto;bottom:0;transform:rotate(135deg)} .fl.down:after{left:-2px;top:0;animation-name:down}
+  .uses{display:grid;grid-template-columns:repeat(3,1fr);gap:16px} .uses>div{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:18px 20px} .uses b{display:block;font:430 25px/1.2 var(--serif);color:rgb(var(--gl))} .uses p{margin:8px 0 0;font-size:16px} .uses em{font-style:normal;font-weight:600}
+
+  /* workflow diagram */
+  .pubs{text-align:left;border-top:1px solid var(--line)} .pubs a{display:grid;grid-template-columns:230px minmax(0,1fr) 24px;gap:8px 28px;align-items:baseline;padding:28px 4px;border-bottom:1px solid var(--line);color:var(--ink);transition:border-color .2s} .pubs a:hover{text-decoration:none;border-color:rgba(var(--gl),.6)} .pubs a:hover b,.pubs a:hover i{color:rgb(var(--gl))}
+  .pubs span{font-size:14px;color:var(--muted)} .pubs time{display:block;color:var(--ink);margin-bottom:2px} .pubs b{font:430 27px/1.25 var(--serif);text-wrap:balance;transition:color .2s} .pubs i{font-style:normal;font-size:20px;color:var(--muted);transition:color .2s}
+  .fn{font:inherit;text-align:left;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:15px 17px;cursor:pointer;width:100%;transition:border-color .2s,background .2s}
+  .fn b{display:block;color:var(--ink);font-size:16px;line-height:1.3} .fn span{font-size:13.5px;line-height:1.4;display:block;margin-top:3px}
+  .fn:hover{border-color:rgba(var(--gl),.5)} .fn[aria-pressed=true]{border-color:rgb(var(--gl));background:linear-gradient(rgba(var(--g),.16),rgba(var(--g),.16)),#090b0e} .fn[aria-pressed=true] span{color:#cbd6bd}
+  .fn.wide{border-style:dashed;margin-bottom:16px;display:flex;align-items:baseline;justify-content:space-between;gap:6px 20px;flex-wrap:wrap} .fn.wide span{margin:0}
+  .fn.sm{padding:10px 14px} .fn.sm b{font-size:14px} .fn.sm span{font-size:12.5px;margin:0}
+  .fr{display:grid;grid-template-columns:1fr 44px 1fr 44px 1.7fr 44px 1fr;align-items:center} .fs{display:grid;gap:10px} .fx{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .fl{position:relative;height:1px;background:rgba(var(--gl),.35);margin:0 6px;overflow:visible} .fl:before{content:"";position:absolute;right:0;top:-3px;width:6px;height:6px;border:solid rgba(var(--gl),.8);border-width:1px 1px 0 0;transform:rotate(45deg)}
+  .fl:after{content:"";position:absolute;top:-2px;left:0;width:5px;height:5px;border-radius:50%;background:rgb(var(--gl));animation:go 2.1s linear infinite} .fl:nth-of-type(2):after{animation-delay:.7s}
+  @keyframes down{0%{transform:translateY(0);opacity:0}15%,80%{opacity:1}100%{transform:translateY(16px);opacity:0}}
+  @keyframes go{0%{transform:translateX(0);opacity:0}15%,80%{opacity:1}100%{transform:translateX(28px);opacity:0}}
+  .fp{margin-top:16px;border:1px solid rgba(var(--g),.35);border-radius:14px;background:rgba(8,10,12,.85);min-height:322px}
+  .fd{display:grid;grid-template-columns:1.1fr 1fr;gap:20px 44px;padding:26px 28px;animation:fade .35s} .fd[hidden]{display:none} .fd>*{min-width:0}
+  .fd h3{font:430 28px/1.2 var(--serif);margin:0 0 20px} .fd .term{margin:0 0 14px} .fd .how{color:var(--muted);margin:0 0 16px} .fd .how b{color:var(--ink);font-weight:500}
+  .viz{--red:255,100,82;--gold:240,196,84;align-self:center;display:grid;gap:18px;justify-items:center} .viz i.g,.viz .g>div>i{background:rgb(var(--gl))} .viz i.r{background:rgb(var(--red))} .viz .f>div>i{background:rgb(var(--gold))} .viz .n>div>i{background:#8794a3}
+  .v-steps,.v-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;width:100%} .v-steps span,.v-tiles span{display:grid;justify-items:center;gap:12px;font-size:15px;text-align:center} .viz svg{width:52px;height:52px;padding:13px;border-radius:50%;background:rgba(var(--g),.16);fill:none;stroke:rgb(var(--gl));stroke-width:2;stroke-linecap:round;stroke-linejoin:round} .v-tiles svg{border-radius:14px}
+  .v-steps span{opacity:0;animation:rise .5s calc(var(--i)*.35s + .15s) forwards} @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1}}
+  .v-flow{display:flex;align-items:center;gap:18px;justify-content:center;width:100%} .ar{flex:0 0 34px;height:1px;background:rgba(var(--gl),.6);position:relative} .ar:after{content:"";position:absolute;right:0;top:-4px;width:7px;height:7px;border:solid rgb(var(--gl));border-width:1px 1px 0 0;transform:rotate(45deg)}
+  .v-tags{display:grid;gap:8px} .v-tags span{border:1px solid var(--line);border-radius:9px;padding:9px 16px;font-size:15px;background:#0b0e11} .v-tags .g{border-color:rgba(var(--gl),.6);color:rgb(var(--gl))} .v-tags .f{border-color:rgba(var(--gold),.5);color:rgb(var(--gold))}
+  .v-big{font:430 32px/1.1 var(--serif);color:rgb(var(--gl));white-space:nowrap} .v-card{border:1px solid rgba(var(--g),.4);border-radius:10px;padding:14px 16px;background:#0b0e11;white-space:nowrap}
+  .v-scan i{aspect-ratio:1;border-radius:50%} .v-scan{display:grid;grid-template-columns:repeat(6,30px);gap:20px} .v-scan .f{background:rgb(var(--gl));outline:3px solid rgb(var(--gold));outline-offset:5px}
+  .v-key{display:flex;gap:22px;margin:0;font-size:14px;color:var(--muted)} .v-key span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:rgb(var(--gl))} .v-key .r:before{background:rgb(var(--red))} .v-key .f:before{background:none;border:2px solid rgb(var(--gold));margin-bottom:-2px}
+  .v-key em{font-style:normal;color:var(--dim)}
+  @media (max-width:760px){.v-steps,.v-tiles{gap:6px}.v-steps span,.v-tiles span{font-size:13px}.v-flow{gap:8px}.ar{flex-basis:14px}.v-card{padding:9px 8px;font-size:11px!important}.v-big{font-size:22px;white-space:normal}.v-tags span{padding:8px 11px;font-size:13px}.v-rows>div{grid-template-columns:82px 1fr 38px;gap:10px;font-size:13px}.viz{padding:10px 0 6px}}
+  .v-rows{display:grid;gap:18px;width:100%} .v-rows>div{display:grid;grid-template-columns:104px 1fr 44px;gap:14px;align-items:center;font-size:15px} .v-rows>div>div{display:flex;flex-wrap:wrap;gap:4px} .v-rows i{width:7px;height:7px;border-radius:50%} .v-rows b{font:430 28px/1 var(--serif);text-align:right} .v-rows .g b{color:rgb(var(--gl))} .v-rows .f b{color:rgb(var(--gold))}
+  .v-bars{display:grid;gap:14px;width:100%} .v-bars>div{display:grid;grid-template-columns:64px 1fr;gap:14px;align-items:center;font-size:15px} .v-bars i{display:block;height:8px;border-radius:4px;margin:4px 0}
+  footer details{margin:0 0 18px} footer summary{cursor:pointer} footer details ul{text-align:left;max-width:820px;margin:16px auto 0;padding-left:18px} footer details li{margin-bottom:8px}
+
+  /* live dashboard */
+  .bleed{margin-inline:calc(50% - min(740px,50vw - 24px))}
+  #browser{border:1px solid rgba(var(--g),.35);border-radius:16px;overflow:hidden;background:#07090b;box-shadow:0 30px 90px rgba(var(--g),.1);display:flex;flex-direction:column;scroll-margin-top:0} #browser:fullscreen{border:0;border-radius:0}
+  .dbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;padding:0 20px;border-bottom:1px solid var(--line);background:#0b0e11}
+  .views{display:flex;gap:24px} .views button{font:600 15px var(--sans);color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;padding:17px 2px 15px;cursor:pointer} .views button:hover{color:var(--ink)} .views button[aria-pressed=true]{color:var(--ink);border-color:rgb(var(--gl))}
+  .dbar .seg{margin-left:auto} .dbar .seg button{font:13px var(--sans)} .dlinks{display:flex;gap:18px;align-items:center;font-size:14px} #dash-big{font:14px var(--sans);color:rgb(var(--gl));background:none;border:0;padding:6px 0;cursor:pointer} #dash-big:hover{text-decoration:underline}
+  #dash-shell{position:relative;height:clamp(560px,86svh,900px)} :fullscreen #dash-shell{height:auto;flex:1} #dash{display:block;width:100%;height:100%;border:0;transition:opacity .25s;pointer-events:none} .live #dash{pointer-events:auto}
+  #dash-go{position:absolute;inset:0;width:100%;border:0;background:none;padding:0 0 22px;display:flex;align-items:flex-end;justify-content:center} #dash-go span{display:none;font:600 15px var(--sans);background:#f2f4f7;color:#08090b;border-radius:99px;padding:11px 22px} .live #dash-go,:fullscreen #dash-go{display:none} :fullscreen #dash{pointer-events:auto} @media (hover:none){#dash-go span{display:block}}
+  .jump{display:block;margin-top:9px;font:12.5px var(--mono);color:rgb(var(--gl));background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+
+  /* results */
+  @media (max-width:860px){.uses{grid-template-columns:minmax(0,1fr);gap:10px}#flow-discovery{grid-template-columns:minmax(0,1fr)}section.sec{padding-top:92px}.bleed{margin-inline:-12px}.dbar{padding:0 14px 12px;gap:8px 18px}.dbar .views{width:100%;gap:18px;border-bottom:1px solid var(--line);margin-bottom:4px}.dbar .views button{font-size:14px;padding:14px 0 12px}.dbar .seg{margin:0;width:100%;justify-content:space-between}.dbar .seg button{font-size:11.5px;padding:8px 4px;letter-spacing:-.02em}#dash-big{display:none}.sr{grid-template-columns:96px 1fr}}
+
+  /* tabs */
+  .tabs{display:inline-flex;border:1px solid var(--line);border-radius:99px;padding:4px;background:#090b0e;margin-bottom:22px;flex-wrap:wrap}
+  .tabs button{font:600 14px var(--sans);color:var(--muted);background:none;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;transition:.2s}
+  .tabs button.on{background:rgb(var(--gl));color:#071100}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}}
+  .term.big{max-width:820px;margin:0 auto} .term.big pre{min-height:142px;white-space:pre-wrap;overflow-wrap:anywhere} .term .d{color:var(--dim)}
+  .more{margin:44px 0 0;display:flex;flex-wrap:wrap;gap:10px 26px;justify-content:center}
+
+  /* terminal */
+  .term{border:1px solid var(--line);border-radius:12px;background:#07090b;overflow:hidden;margin:0 0 16px}
+  .term .bar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0a0c0f}
+  .term .bar i{width:10px;height:10px;border-radius:50%;background:#2a2f36}
+  .term .bar button{margin-left:auto;font:12px var(--mono);color:var(--muted);background:none;border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer}
+  .term .bar button:hover{color:var(--ink);border-color:rgba(var(--g),.6)}
+  .term pre{margin:0;padding:16px 18px;overflow-x:auto;font-size:13.5px;line-height:1.85;color:#cfe9b0}
+  .term pre .p{color:rgb(var(--gl))}
+
+  footer{margin-top:90px;border-top:1px solid var(--line);padding:34px 0 60px;color:var(--dim);font-size:14px;text-align:center}
+  footer p:first-child{max-width:720px;margin:0 auto 22px} footer a{color:var(--muted);margin:0 8px;display:inline-block}
+  @media (max-width:760px){.bg i{opacity:.08}.tabs{border-radius:18px}.fr,.fd{grid-template-columns:minmax(0,1fr)}.fr{gap:0}.fd{padding:20px}.fl{width:1px;height:22px;margin:5px auto}.fl:before{right:-3px;top:auto;bottom:0;transform:rotate(135deg)}.fl:after{left:-2px;top:0;animation-name:down}.split{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:16px}.sf{height:200px}.sr2{grid-column:1;grid-row:auto;grid-template-columns:1fr 1fr;gap:8px 10px}.sr2>div{padding-left:9px;gap:6px;grid-template-columns:42px 1fr}.sr2 span{font-size:13px}.sr2 b{font-size:20px}.sr2 .s b{font-size:18px}.pubs a{grid-template-columns:minmax(0,1fr) 20px;padding:22px 0}.pubs span{grid-column:1/3}.pubs b{font-size:23px}.sub{font-size:17px}}
+  @media (max-width:999px){
+    .hero{padding-top:28px;min-height:0} .hero .sub{max-width:520px} #stage{display:contents}
+    #hero-copy{order:1} #hero-foot{order:2;padding:22px 16px 0} #gap{order:3;height:430px;margin:10px 8px;pointer-events:none} #diag{order:4} #tree{order:5}
+    .panel{position:relative;z-index:1;text-align:left;margin:0 16px 16px;align-self:stretch} #diag{height:440px} #tree{margin-bottom:28px;max-height:none} #tree .row{padding-top:8px;padding-bottom:8px}
+    #caption{min-height:72px;font-size:15px} .seg button{padding:8px 7px;font-size:11px;letter-spacing:-.02em}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="bg"><i></i><i></i><i></i><div id="spot"></div></div>
+
+<nav><div class="wrap">
+  <a class="brand" href="#top">NVIDIA Auto<b>FA</b></a>
+  <a href="#demo">Demo</a><a href="#workflows">How it works</a><a href="#dashboard">Evidence</a><a href="#quick-start">Get started</a><a href="#publications">Blog &amp; publications</a>
+  <a class="gh" href="https://github.com/NVIDIA/AutoFA">GitHub ↗</a>
+</div></nav>
+
+<header class="hero" id="top">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="wrap" id="hero-copy">
+    <span class="pill">Research preview</span>
+    <h1><i>AutoFA</i> Finds Why Agents Fail</h1>
+    <p class="sub">A benchmark score tells you how often a model fails. AutoFA tells you why, so you know what to fix.</p>
+    <div class="btns">
+      <a class="btn primary" href="#quick-start">Get started</a>
+      <a class="btn" href="#demo">Watch the demo</a>
+      <a class="btn" href="https://github.com/NVIDIA/AutoFA">Get the code</a>
+    </div>
+  </div>
+  <div id="stage">
+    <div id="tree" class="panel" role="group" aria-label="Failure modes found"></div>
+    <div id="gap"></div>
+    <div id="diag" class="panel" role="region" aria-label="Diagnosis of one failed rollout"></div>
+  </div>
+  <div id="tip" aria-hidden="true"></div>
+  <div id="hero-foot">
+    <p id="caption">Loading example results.</p>
+    <div class="ctl">
+      <div class="seg" role="group" aria-label="Evaluated model"><button type="button" data-run>Nemotron 3.5 Super VL</button><button type="button" data-run>GLM-5.3-Flash</button><button type="button" data-run>Inkling-Small</button></div>
+      <div class="seg" role="group" aria-label="Analysis steps"><button type="button" data-step>Score</button><button type="button" data-step>Failures</button><button type="button" data-step>Causes</button><button type="button" data-step>Evidence</button></div>
+      <button type="button" id="play">Pause</button>
+    </div>
+    <p class="fine">Real results from AutoFA’s <a href="https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md">published example reports</a>. A rollout is one attempt at one task. Not a model ranking, and AI diagnoses can be wrong.</p>
+  </div>
+</header>
+
+<main class="wrap">
+<section class="sec reveal" id="demo">
+  <h2>From score to cause, <span class="grad">end to end</span></h2>
+  <div class="bleed film"><video controls playsinline preload="none" poster="img/film-poster.jpg" width="1920" height="1080" aria-label="Narrated AutoFA demo"><source src="img/autofa-demo.mp4" type="video/mp4"><track kind="captions" src="img/autofa-demo.vtt" srclang="en" label="English"></video><button type="button" id="film-play" aria-label="Play the demo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z"/></svg></button></div>
+  <div class="chs" role="group" aria-label="Jump to a chapter"><button type="button" aria-pressed="false" data-at="0.0">Score</button><button type="button" aria-pressed="false" data-at="11.6">Traces</button><button type="button" aria-pressed="false" data-at="32.1">Root cause</button><button type="button" aria-pressed="false" data-at="58.8">Classify</button><button type="button" aria-pressed="false" data-at="75.0">Discover</button><button type="button" aria-pressed="false" data-at="98.9">Results</button><i aria-hidden="true"></i><button type="button" aria-pressed="false" data-at="111.9">Your agent</button><button type="button" aria-pressed="false" data-at="125.1">Command line</button><button type="button" aria-pressed="false" data-at="130.3">Report</button><button type="button" aria-pressed="false" data-at="140.5">Next checkpoint</button></div>
+</section>
+
+<section class="sec reveal" id="workflows"><i id="lenses"></i><i id="why"></i>
+  <h2>From raw runs to <span class="grad">explained failures</span></h2>
+  <div class="flow" id="flow" role="group" aria-label="AutoFA workflow steps">
+    <button type="button" class="fn wide" data-flow="agent" aria-pressed="false"><b>Your coding agent</b><span>Runs all of it for you</span></button>
+    <div class="fr">
+      <button type="button" class="fn " data-flow="runs" aria-pressed="false"><b>Evaluation runs</b><span>NeMo Gym, Harbor, EvalRDL</span></button>
+      <i class="fl" aria-hidden="true"></i>
+      <button type="button" class="fn " data-flow="preflight" aria-pressed="false"><b>Preflight</b><span>Cheating check</span></button>
+      <i class="fl" aria-hidden="true"></i>
+      <div class="fs">
+        <button type="button" class="fn " data-flow="taxonomy" aria-pressed="false"><b>Taxonomy classification</b><span>Known causes</span></button>
+        <button type="button" class="fn " data-flow="discovery" aria-pressed="false"><b>Failure discovery</b><span>New causes</span></button>
+        <div class="fx"><button type="button" class="fn sm" data-flow="efficiency" aria-pressed="false"><b>Efficiency</b><span>Cost of failure</span></button><button type="button" class="fn sm" data-flow="rubric" aria-pressed="false"><b>Rubric</b><span>One behavior</span></button></div>
+      </div>
+      <i class="fl" aria-hidden="true"></i>
+      <button type="button" class="fn " data-flow="library" aria-pressed="false"><b>Failure library</b><span>Browse and reuse</span></button>
+    </div>
+  </div>
+  <div class="fp" id="flow-panel" aria-live="polite">
+    <div class="fd" id="flow-agent" hidden>
+      <div><h3>Ask your agent. It does the rest.</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="Read AGENTS.md, set up AutoFA, and analyze ./eval-results.">Copy</button></div><pre>Read AGENTS.md, set up AutoFA, and analyze ./eval-results.</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md">Agent setup guide ↗</a></div>
+      <div class="viz"><div class="v-steps"><span style="--i:0"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Sets it up</span><span style="--i:1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Launches</span><span style="--i:2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Monitors</span><span style="--i:3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Explains</span></div></div>
+    </div>
+    <div class="fd" id="flow-runs" hidden>
+      <div><h3>Bring runs you already have</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa classify --input ./eval-results">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa classify --input ./eval-results</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md">Datasets guide ↗</a></div>
+      <div class="viz"><div class="v-flow"><div class="v-tags"><span>NeMo Gym</span><span>Harbor</span><span>EvalRDL</span></div><i class="ar" aria-hidden="true"></i><b class="v-big">No reruns needed</b></div></div>
+    </div>
+    <div class="fd" id="flow-preflight" hidden>
+      <div><h3>Did the agent cheat?</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa preflight cheating">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa preflight cheating</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/cheating-check.md">Cheating check guide ↗</a></div>
+      <div class="viz"><div class="v-scan"><i class="g"></i><i class="g"></i><i class="r"></i><i class="g"></i><i class="g"></i><i class="r"></i><i class="f"></i><i class="g"></i><i class="g"></i><i class="r"></i><i class="g"></i><i class="g"></i></div><p class="v-key"><span class="f">Flagged for a judge</span></p></div>
+    </div>
+    <div class="fd" id="flow-taxonomy" hidden>
+      <div><h3>What failed, and who’s at fault</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa classify">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa classify</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md">Classification guide ↗</a></div>
+      <div class="viz"><div class="v-rows"><div class="g"><span>Model</span><div><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><b>108</b></div><div class="f"><span>Grader</span><div><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><b>26</b></div><div class="n"><span>Needs review</span><div><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><b>23</b></div></div></div>
+    </div>
+    <div class="fd" id="flow-discovery" hidden>
+      <div><h3>Find causes nobody listed</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md">Detectors guide ↗</a></div>
+      <div class="split" id="split">
+        <div class="sl"><b>89%</b><span>Observation failure</span></div>
+        <div class="sf"><canvas id="dots" aria-hidden="true"></canvas><i id="line"></i><input type="range" id="drag" min="0" max="100" value="100" step="1" aria-label="Compare a broad label with AutoFA's causes"></div>
+        <div class="sr2"><div style="--c:139,226,52"><b>43%</b><span>Layout or structure</span></div><div style="--c:64,200,190"><b>31%</b><span>Object or attribute</span></div><div style="--c:240,196,84"><b>11%</b><span>Quantity or relation</span></div><div class="s" style="--c:128,170,240"><b>4%</b><span>Text or visual link</span></div><div class="s" style="--c:235,128,82"><b>8%</b><span>Faulty reasoning</span></div><div class="s" style="--c:190,140,230"><b>3%</b><span>Instructions or loops</span></div></div>
+      </div>
+    </div>
+    <div class="fd" id="flow-efficiency" hidden>
+      <div><h3>See what failure costs</h3><p class="how"><b>Analysis settings</b> › <b>Analyses to run</b> › <b>Efficiency</b></p><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/efficiency.md">Efficiency guide ↗</a></div>
+      <div class="viz"><div class="v-bars"><div><span>Tokens</span><div><i class="g" style="width:52%"></i><i class="r" style="width:88%"></i></div></div><div><span>Turns</span><div><i class="g" style="width:44%"></i><i class="r" style="width:70%"></i></div></div><div><span>Tools</span><div><i class="g" style="width:58%"></i><i class="r" style="width:50%"></i></div></div><div><span>Cost</span><div><i class="g" style="width:46%"></i><i class="r" style="width:80%"></i></div></div></div><p class="v-key"><span class="g">Correct</span><span class="r">Incorrect</span><em>Example values</em></p></div>
+    </div>
+    <div class="fd" id="flow-rubric" hidden>
+      <div><h3>Test for one specific behavior</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa detect ./my-rubric.md --input ./eval-results">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa detect ./my-rubric.md --input ./eval-results</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/modular-detectors.md">Rubric detectors guide ↗</a></div>
+      <div class="viz"><div class="v-flow"><code class="v-card">my-rubric.md</code><i class="ar" aria-hidden="true"></i><div class="v-tags"><span class="g">Observed</span><span>Not observed</span><span class="f">Insufficient evidence</span></div></div></div>
+    </div>
+    <div class="fd" id="flow-library" hidden>
+      <div><h3>Browse, share and reuse</h3><div class="term"><div class="bar"><i></i><i></i><i></i><button data-copy="uv run --no-sync autofa">Copy</button></div><pre><span class="p">$</span> uv run --no-sync autofa</pre></div><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md">Failure library guide ↗</a></div>
+      <div class="viz"><div class="v-tiles"><span><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM8 10h8M8 14h5"/></svg>Cards</span><span><svg viewBox="0 0 24 24"><path d="M5 5v14M5 7h9M5 12h13M5 17h6"/></svg>Traces</span><span><svg viewBox="0 0 24 24"><path d="M5 19V9M10 19V5M15 19v-7M20 19v-4"/></svg>Reports</span><span><svg viewBox="0 0 24 24"><path d="M10.5 4a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM15.5 15.5L20 20"/></svg>Detectors</span></div></div>
+    </div>
+  </div>
+  <i class="fl down" aria-hidden="true"></i>
+  <div class="uses">
+    <div><b>Fix the training data</b><p><em>21%</em> couldn’t answer “none”</p></div>
+    <div><b>Fix the benchmark</b><p><em>11%</em> had a wrong answer key</p></div>
+    <div><b>Fix the training tasks</b><p><em>9 of 35</em> invented a rule</p></div>
+  </div>
+</section>
+
+<section class="sec reveal" id="dashboard">
+  <h2>See the <span class="grad">evidence</span> behind every cause</h2>
+  <div class="bleed">
+    <div id="browser">
+      <div class="dbar">
+        <div class="views" role="group" aria-label="Report view"><button type="button" data-view="overview" aria-pressed="true">Causes</button><button type="button" data-view="cases" aria-pressed="false">Failures</button><button type="button" data-view="terminology" aria-pressed="false">Failure mode guide</button></div>
+        <div class="seg" role="group" aria-label="Evaluated model"><button type="button" data-dash>Nemotron 3.5 Super VL</button><button type="button" data-dash>GLM-5.3-Flash</button><button type="button" data-dash>Inkling-Small</button></div>
+        <div class="dlinks"><button type="button" id="dash-big">Full screen</button><a id="dash-full" href="dashboard/super.html" target="_blank" rel="noopener">Original report ↗</a></div>
+      </div>
+      <div id="dash-shell"><iframe id="dash" title="AutoFA example report"></iframe><button type="button" id="dash-go" aria-label="Explore the report"><span>Tap to explore</span></button></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec reveal" id="quick-start">
+  <h2>Start with <span class="grad">runs you already have</span></h2>
+  <div class="mid"><div class="tabs"><button type="button" data-goal="agent">Ask your agent</button><button type="button" data-goal="why">Explain failures</button><button type="button" data-goal="new">Discover new causes</button><button type="button" data-goal="cheat">Check for cheating</button></div></div>
+  <div class="term big"><div class="bar"><i></i><i></i><i></i><button type="button" id="goal-copy">Copy</button></div><pre id="goal-cmd"></pre></div>
+  <p class="note mid">Needs <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a> and <a href="https://code.claude.com/docs/en/quickstart">Claude Code</a> or <a href="https://developers.openai.com/codex/cli/">Codex</a>.</p>
+  <p class="more"><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md">Agent setup</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md">Running an analysis</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/taxonomy-classification.md">Classification</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/detectors.md">Detectors</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/efficiency.md">Efficiency</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/library.md">Failure library</a><a href="https://github.com/NVIDIA/AutoFA/blob/main/docs/configuration.md">Configuration</a></p>
+</section>
+
+<section class="sec reveal" id="publications">
+  <h2>Blog and <span class="grad">publications</span></h2>
+  <div class="pubs">
+    <a href="https://nvidia-nemo.github.io/Applied-Research/dev-notes/posts/2026-12-17-how-the-harness-shapes-agentic-cognitive-efficiency/"><span><time datetime="2026-12-17">December 17, 2026</time>NVIDIA Applied AI Research</span><b>How the harness shapes agents’ cognitive efficiency, and what total tokens hide</b><i aria-hidden="true">↗</i></a>
+    <a href="https://huggingface.co/blog/nvidia/autofa"><span><time datetime="2026-11-30">November 30, 2026</time>Hugging Face</span><b>AutoFA: Towards Targeted AI Improvement</b><i aria-hidden="true">↗</i></a>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <p><b>Research preview.</b> Not ready for production use, and formats may change. AI findings can be wrong, so review them before acting. Selected trace content is sent to the model providers you configure.</p>
+  <p><a href="https://github.com/NVIDIA/AutoFA">GitHub</a> <a href="https://github.com/NVIDIA/AutoFA/issues">Issues</a> <a href="https://github.com/NVIDIA/AutoFA/releases">Releases</a> <a href="https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md">Contributing</a> <a href="https://github.com/NVIDIA/AutoFA/blob/main/SECURITY.md">Security</a></p>
+  <details><summary>Sources and notes</summary><ul>
+    <li><b>Demo.</b> The voice and music are AI-generated. The 31-to-1 result covers four separate benchmark runs on the same 4,110 failed rollouts. In the combined run, the one-pass agent covered more failures (63% vs 53%) and the two tied on overall score. <a href="https://huggingface.co/blog/nvidia/autofa">Read the evaluation</a>. Commands are from the <a href="https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md">full tutorial</a>.</li>
+    <li><b>How it works.</b> Dots: 822 failed BabyVision rollouts, with shares under 10% read off the chart. Findings: CharXiv (21% and 11%) and DeepSWE (9 of 35). From the <a href="https://huggingface.co/blog/nvidia/autofa">launch post</a>. The classification counts come from the first example report. The other pictures are illustrations.</li>
+    <li><b>Evidence.</b> AutoFA’s published example report, laid out to fit this page. Full traces aren’t hosted here.</li>
+  </ul></details>
+  <p>Released under CC-BY-4.0 AND Apache-2.0. See the <a style="margin:0" href="https://github.com/NVIDIA/AutoFA/blob/main/LICENSE">license</a>.</p>
+</div></footer>
+
+<script>
+(function(){
+  // scroll reveal
+  var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12});
+  document.querySelectorAll('.reveal').forEach(function(el){io.observe(el)});
+  var still=matchMedia('(prefers-reduced-motion:reduce)').matches,$=function(i){return document.getElementById(i)},all=function(q,r){return [].slice.call((r||document).querySelectorAll(q))};
+  function once(el,fn,at){var o=new IntersectionObserver(function(es){if(es[0].isIntersecting){o.disconnect();fn()}},{threshold:at||.35});o.observe(el)}
+  function copy(b,t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1400)},function(){})}
+
+  // demo: chapters jump the video
+  (function(){
+    var b=$('film-play'),v=document.querySelector('.film video'),f=v.parentNode,ch=all('.chs button'),at=-1;v.controls=false;
+    function mark(i){if(i===at)return;at=i;ch.forEach(function(c,k){c.setAttribute('aria-pressed',k===i)})}
+    ch.forEach(function(c,i){c.addEventListener('click',function(){v.currentTime=+c.dataset.at;mark(i);v.play()})});
+    v.addEventListener('timeupdate',function(){if(v.seeking||!f.classList.contains('on'))return;var i=-1;ch.forEach(function(c,k){if(v.currentTime>=c.dataset.at-.1)i=k});mark(i)});
+    b.addEventListener('click',function(){v.play()});v.addEventListener('play',function(){f.classList.add('on');v.controls=true});v.addEventListener('ended',function(){f.classList.remove('on');v.controls=false;v.load();mark(-1)});
+  })();
+
+  // drag to compare: every dot is one failed rollout
+  (function(){
+    var c=$('dots'),x=c.getContext('2d'),r=$('drag'),line=$('line'),L=document.querySelector('.sl'),R=document.querySelector('.sr2'),N=822,pos=1,touched=false;
+    var C=[['139,226,52',.43],['64,200,190',.74],['240,196,84',.85],['128,170,240',.89],['235,128,82',.97],['190,140,230',1]];
+    function draw(){
+      var w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,2);if(!w)return;
+      if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}
+      x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);
+      var cols=Math.round(Math.sqrt(N*w/h)),rows=Math.ceil(N/cols),gx=w/cols,gy=h/rows,s=Math.min(gx,gy)*.33;
+      for(var i=0;i<N;i++){var px=(i%cols+.5)*gx,py=((i/cols|0)+.5)*gy,q=(i+.5)/N,k=0;while(q>C[k][1])k++;
+        x.fillStyle=px>pos*w?'rgb('+C[k][0]+')':q<.89?'rgb(120,130,141)':'rgb(58,65,73)';x.beginPath();x.arc(px,py,s,0,6.284);x.fill()}
+      line.style.left=pos*100+'%';L.style.opacity=.35+.65*Math.min(1,pos*2);R.style.opacity=.2+.8*Math.min(1,(1-pos)*2);
+    }
+    function set(v){pos=v;draw()}
+    r.addEventListener('input',function(){touched=true;set(r.value/100)});
+    new ResizeObserver(draw).observe(c);
+    once($('split'),function(){if(still){r.value=45;return set(.45)}
+      var t0;requestAnimationFrame(function f(t){if(touched)return;t0=t0||t;var k=Math.min(1,(t-t0)/1900),e=1-Math.pow(1-k,3);set(1-.62*e);r.value=pos*100;if(k<1)requestAnimationFrame(f)})});
+  })();
+
+  // pick a goal, get the command
+  (function(){
+    var setup='git clone https://github.com/NVIDIA/AutoFA.git\ncd AutoFA',sync='\nuv sync --python 3.12 --inexact',G={
+      agent:['Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set it up, and analyze these runs: <links or paths>.',1],
+      why:['uv run --no-sync autofa classify --input ./eval-results'],
+      'new':['uv run --no-sync autofa new --input ./eval-results'],
+      cheat:['uv run --no-sync autofa preflight cheating --input ./eval-results']},now='',pre=$('goal-cmd');
+    function pick(id){var g=G[id];now=(g[1]?'':setup+sync+'\n')+g[0];pre.textContent='';
+      now.split('\n').forEach(function(l){var last=l===g[0],s=document.createElement('span');s.className=last?'':'d';s.textContent=(g[1]?'':'$ ')+l+'\n';pre.appendChild(s)});
+      all('[data-goal]').forEach(function(b){b.classList.toggle('on',b.dataset.goal===id);b.setAttribute('aria-pressed',b.dataset.goal===id)})}
+    all('[data-goal]').forEach(function(b){b.addEventListener('click',function(){pick(b.dataset.goal)})});
+    $('goal-copy').addEventListener('click',function(){copy(this,now)});pick('agent');
+  })();
+  var s=document.getElementById('spot');
+  addEventListener('pointermove',function(e){s.style.opacity=1;s.style.left=e.clientX+'px';s.style.top=e.clientY+'px'});
+  // workflow diagram
+  var flow=document.querySelectorAll('[data-flow]'),panel=document.getElementById('flow-panel');
+  function step(id,move){flow.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.flow===id)});
+    panel.querySelectorAll('.fd').forEach(function(p){p.hidden=p.id!=='flow-'+id});
+    if(move&&innerWidth<=760)panel.scrollIntoView({block:'nearest'})}
+  flow.forEach(function(b){b.addEventListener('click',function(){step(b.dataset.flow,true)})});step('discovery');
+  all('[data-copy]').forEach(function(b){b.addEventListener('click',function(){copy(b,b.dataset.copy)})});
+  // active nav link
+  var links=[].slice.call(document.querySelectorAll('nav a[href^="#"]:not(.brand)'));
+  var so=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(a){a.classList.toggle('active',a.getAttribute('href')==='#'+e.target.id)})}})},{rootMargin:'-45% 0px -50% 0px'});
+  links.forEach(function(a){var t=document.querySelector(a.getAttribute('href'));if(t)so.observe(t)});
+})();
+</script>
+<script src="hero.js"></script>
+<script src="explore.js"></script>
+</body>
+</html>

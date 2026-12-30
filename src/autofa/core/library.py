@@ -128,6 +128,18 @@ class FunctionLibrary:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FunctionLibrary:
+        # A saved library always carries a functions list, even when empty.
+        # Reject anything else instead of importing a non-library document
+        # (for example a run config) as an empty library that merges nothing.
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("functions"), list)
+            or any(not isinstance(fn, dict) for fn in data["functions"])
+        ):
+            raise ValueError(
+                "Not a failure library: expected a JSON object with a 'functions' "
+                "list of objects"
+            )
         if data.get("version", 1) not in {1, 2}:
             raise ValueError("unsupported function library version")
         from autofa.core.library_transport import unpack_bucket_examples

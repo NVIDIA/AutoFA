@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -120,6 +121,24 @@ def test_invalid_jsonl_records_fail_with_file_and_line(tmp_path, monkeypatch, ba
     assert not list((tmp_path / "converted").glob("*/dataset.parquet"))
 
 
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_mixed_record_shapes_keep_the_recorded_input(tmp_path, monkeypatch, order):
+    monkeypatch.setattr(gym_adapter, "converted_root", lambda: tmp_path / "converted")
+    records = [
+        {"task_id": "parsed", "reward": 1, "steps": [{"message": "ANSWER"}]},
+        {"task_id": "raw", "reward": 0, "response": {"output": []},
+         "responses_create_params": {"input": "THE_TASK", "tools": [{"name": "shell"}]}},
+    ]
+    path = tmp_path / "input.jsonl"
+    path.write_text("".join(json.dumps(records[i]) + "\n" for i in order))
+    rows = pq.read_table(gym_adapter.materialize_gym(path)).to_pylist()
+    by_id = {row["problem_id"]: row for row in rows}
+    assert by_id["parsed"]["input_json"] is None
+    recorded = json.loads(by_id["raw"]["input_json"])
+    assert recorded["messages"][0]["content"] == "THE_TASK"
+    assert recorded["tools"] == [{"name": "shell"}]
+
+
 def test_repeat_identity_round_trips_to_the_right_rollout(tmp_path):
     rows = [_row({"task_id": "same", "_ng_rollout_index": i,
                   "steps": [{"message": f"ANSWER_{i}"}]})
@@ -139,6 +158,25 @@ def test_repeat_identity_round_trips_to_the_right_rollout(tmp_path):
 def test_invalid_repeat_identity_rejected(identity):
     with pytest.raises(ValueError):
         _row({"steps": [], **identity})
+
+
+def test_interrupted_conversion_is_not_reused_as_the_dataset(tmp_path, monkeypatch):
+    converted = tmp_path / "converted"
+    monkeypatch.setattr(gym_adapter, "converted_root", lambda: converted)
+    path = tmp_path / "input.jsonl"
+    path.write_text('{"task_id": "t", "response": "ANSWER"}\n')
+
+    def interrupted(table, where, **kwargs):
+        Path(where).write_bytes(b"PAR1")
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gym_adapter.pq, "write_table", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            gym_adapter.materialize_gym(path)
+    assert not [p for p in converted.rglob("*") if p.is_file()]
+    rows = pq.read_table(gym_adapter.materialize_gym(path)).to_pylist()
+    assert [row["problem_id"] for row in rows] == ["t"]
 
 
 def test_jsonl_identity_is_unique_across_files(tmp_path):

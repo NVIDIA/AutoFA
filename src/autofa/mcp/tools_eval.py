@@ -42,6 +42,20 @@ from autofa.session.discovery_target import agent_target_grade_for_runtime
 from autofa.util.cancellation import cancellation_guard, check_cancelled
 
 
+def _within_parent_lift(precision: float, within_acc: Any) -> float:
+    """Child precision over the parent fail rate, both on the weighted basis.
+
+    ``n_fail_total``/``n_pass_total`` are weighted population estimates while
+    ``n_items`` is the raw scored-row count, so dividing one by the other
+    understates lift by roughly the sampling weight.
+    """
+    parent_total = float(within_acc.n_fail_total) + float(within_acc.n_pass_total)
+    if not parent_total:
+        return 0.0
+    parent_fail_rate = float(within_acc.n_fail_total) / parent_total
+    return precision / parent_fail_rate if parent_fail_rate > 0 else 0.0
+
+
 def _current_scores(rt: Runtime, fn: Any) -> dict[str, Any]:
     """Resolve display quality under its saved strategy and the active Judge Policy."""
     from autofa.metrics.task_support import build_task_support, task_support_assessment
@@ -759,6 +773,26 @@ def evaluate_round_functions(
     return _evaluate_functions(names=names, _finalizing=True, _round_fraction=fraction)
 
 
+def _eval_mode(mode: str) -> str | None:
+    mode_l = (mode or "capped").strip().lower()
+    if mode_l == "stream":
+        mode_l = "full"
+    return mode_l if mode_l in {"capped", "full"} else None
+
+
+def _validate_eval_names(names: Any, functions: list[Any]) -> dict[str, Any] | None:
+    """Reject malformed or unknown detector names before any scoring runs."""
+    if names is None:
+        return None
+    if (not isinstance(names, list)
+            or any(not isinstance(name, str) or not name for name in names)):
+        return err("names must be a list of detector names")
+    unknown = set(names) - {fn.name for fn in functions}
+    if unknown:
+        return err(f"Unknown functions: {', '.join(sorted(unknown))}")
+    return None
+
+
 def _evaluate_functions(
     names: list[str] | None = None,
     limit: int | None = None,
@@ -772,15 +806,15 @@ def _evaluate_functions(
 ) -> dict[str, Any]:
     rt = get_runtime()
     cfg = rt.config
-    mode_l = (mode or "capped").strip().lower()
-    if mode_l not in {"capped", "full", "stream"}:
+    mode_l = _eval_mode(mode)
+    if mode_l is None:
         return err("mode must be 'capped' or 'full'")
-    if mode_l == "stream":
-        mode_l = "full"
 
     batch = int(chunk_size or setting_value(cfg, "eval_chunk_size") or 512)
     batch = max(1, min(batch, 4096))
 
+    if rejected := _validate_eval_names(names, rt.library.functions):
+        return rejected
     targets = rt.library.functions
     if names:
         name_set = set(names)
@@ -1852,14 +1886,8 @@ def _evaluate_streaming(  # noqa: C901
                 ):
                     if src in wprimary:
                         scores[dst] = wprimary[src]
-                parent_fail_rate = (
-                    float(wacc.n_fail_total) / float(wacc.n_items)
-                    if wacc.n_items
-                    else 0.0
-                )
-                child_fail_rate = float(scores["within_precision"])
-                scores["within_lift"] = (
-                    child_fail_rate / parent_fail_rate if parent_fail_rate > 0 else 0.0
+                scores["within_lift"] = _within_parent_lift(
+                    float(scores["within_precision"]), wacc
                 )
             else:
                 scores["within_precision"] = 0.0

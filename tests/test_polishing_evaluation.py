@@ -467,6 +467,24 @@ def test_invalid_polishing_requests_fail_before_diagnostic_or_population_work(
         assert not out["ok"] and error in out["error"], arguments
 
 
+def test_ordinary_evaluation_rejects_unknown_names_before_scoring(
+    polishing_runtime, monkeypatch,
+):
+    rt, fn, _, _ = polishing_runtime
+    monkeypatch.setattr(tools_eval, "_evaluate_streaming", forbid)
+    for arguments, error in [
+        ({"names": [fn.name, "does_not_exist"]}, "Unknown functions: does_not_exist"),
+        ({"names": "flag"}, "names must be a list of detector names"),
+        ({"names": [""]}, "names must be a list of detector names"),
+        ({"names": [fn.name, 7]}, "names must be a list of detector names"),
+    ]:
+        out = tools_eval.evaluate_functions(**arguments)
+        assert not out["ok"] and error in out["error"], arguments
+    assert tools_eval.evaluate_functions(names=[fn.name])["ok"]
+    assert tools_eval.evaluate_functions(names=[])["ok"]
+    assert tools_eval.evaluate_functions()["ok"]
+
+
 def test_explicit_full_request_is_not_routed_to_polishing_diagnostics(
     polishing_runtime, monkeypatch,
 ):

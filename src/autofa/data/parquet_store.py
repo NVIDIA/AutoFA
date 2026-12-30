@@ -292,10 +292,9 @@ class Dataset:
         for path in self.parquet_paths:
             if max_items is not None and yielded >= max_items:
                 break
-            try:
-                pf = pq.ParquetFile(path)
-            except Exception:  # noqa: BLE001
-                continue
+            pf = pq.ParquetFile(path)
+            if pf.metadata is None:
+                raise ValueError(f"parquet file has no metadata: {path}")
             compact_export = has_compact_export_provenance(path)
             # Saved runs stay bound to their cache; one from an earlier adapter is refused.
             require_current_source_cache(path)
@@ -799,12 +798,7 @@ def _sample_via_index(  # noqa: C901
     """Uniform sample over the full corpus via identity index + row-group reads."""
     if not dataset.parquet_paths:
         return None
-    try:
-        index = dataset.identity_index()
-    except DuplicateItemIdError:
-        raise
-    except Exception:  # noqa: BLE001
-        return None
+    index = dataset.identity_index()
     if not index.rows:
         return None
 
@@ -1194,8 +1188,10 @@ def get_item(
             loc = index.by_id.get(target)
             if loc is not None:
                 items = dataset.read_locations([loc])
-                if items:
+                if items and str(items[0].get("_item_id")) == target:
                     return {"ok": True, "item": prepare(items[0])}
+                if items:
+                    dataset._identity_index = None
         except DuplicateItemIdError:
             raise
         except Exception:  # noqa: BLE001

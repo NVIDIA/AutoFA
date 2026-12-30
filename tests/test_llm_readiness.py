@@ -227,6 +227,20 @@ def test_raised_probe_error_is_humanized_without_disabling_client(startup, kind)
         assert readiness["error"] == "auth failed (HTTP 401) — check API key"
 
 
+def test_rate_limited_probe_leaves_the_endpoint_unverified(startup):
+    from autofa.llm.hub import HubLLM
+
+    def reject(**kwargs):
+        raise http_error(429, message="Rate limit reached for this model, try another one")
+
+    rt, console = startup
+    sdk = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=reject)))
+    rt.ensure_hub_llm = lambda: HubLLM(sdk, model="test", api="chat_completions")
+    readiness = check_llm_readiness(rt, console=console)
+    assert readiness["status"] == "unverified" and readiness["available"] is None
+    assert readiness["error"].startswith("rate limited (HTTP 429)")
+
+
 @pytest.mark.parametrize("raised", [False, True])
 @pytest.mark.parametrize("status,code,category", [
     (422, "budget_exceeded", "provider_budget"),

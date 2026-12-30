@@ -20,7 +20,7 @@ from autofa.data.trace_fields import derive_trace_fields
 # are also fingerprinted below. This identity invalidates aggregate judgments as
 # well as run-local checkpoints; revalidating a receipt alone cannot invalidate
 # an already saved aggregate.
-EVIDENCE_VERSION = "judge-evidence-v12-binary-review-projection"
+EVIDENCE_VERSION = "judge-evidence-v13-raw-reasoning-fallback"
 MAX_READ_CHARS = 16_000
 _OUTCOMES = (
     LABEL_BANNED

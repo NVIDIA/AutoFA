@@ -104,10 +104,13 @@ def grade_gap_for_scores(  # noqa: C901
                  else None)
     adherence = rate(metrics.get("behavior_purity"))
     review_status = metrics.get("behavior_validation_status", "invalid")
+    processing_pending = bool(metrics.get("behavior_processing_pending"))
     # extract_metrics already resolves whether the aggregate is available.
     # Partial/uncertain reviews can still have a measured aggregate; keep it,
     # while the existing per-case diagnosis governs evidence recovery.
-    if review_status == "legacy" and tier == "good":
+    # Processing-pending reviews are unavailable at every tier, matching the
+    # shared verdict; legacy reviews are only unavailable above OK.
+    if processing_pending or (review_status == "legacy" and tier == "good"):
         adherence = None
     try:
         support = task_support_assessment(s)
@@ -184,7 +187,9 @@ def grade_gap_for_scores(  # noqa: C901
                     "accepting and remeasuring lower coverage. Benchmark outcomes alone are not "
                     "mechanism labels; do not add arbitrary task IDs or keyword exceptions."
                 )
-            elif key == "behavior_purity" and review_status in {"uncertain", "error", "incomplete"}:
+            elif key == "behavior_purity" and (
+                processing_pending or review_status in {"uncertain", "error", "incomplete"}
+            ):
                 advice = (
                     "Inspect current per-case diagnosis for missing, unread or ambiguous "
                     "evidence and processing errors. Recover the needed source evidence or "

@@ -520,6 +520,23 @@ def test_derive_trace_fields_atif():
     assert out.get("final_message") == "Done."
 
 
+@pytest.mark.parametrize("summary, expected", [
+    ([], "Raw reasoning"),
+    (None, "Raw reasoning"),
+    ([{"type": "summary_text", "text": "Short summary"}], "Short summary"),
+])
+def test_responses_reasoning_without_a_summary_keeps_its_content(summary, expected):
+    item = {"response_text": json.dumps({"output": [
+        {"type": "reasoning", "id": "rs_1", "summary": summary,
+         "content": [{"type": "reasoning_text", "text": "Raw reasoning"}]},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": "Done."}]},
+    ]}), "reasoning_text": ""}
+    parsed = parse_trajectory(item["response_text"])
+    assert [step.has_reasoning for step in parsed.steps_summary] == [True, False]
+    assert expected in derive_trace_fields(item)["reasoning_text"]
+
+
 def test_derive_trace_fields_plain_noop():
     item = {"response_text": "just a normal answer", "reasoning_text": "think"}
     out = derive_trace_fields(item)
@@ -547,6 +564,36 @@ def claim_without_evidence(item, llm_client=None):
     assert run_detector(source, {"response_text": _atif_blob(_FIX_STEPS)}, llm=NullLLM()) is True
 
 
+def _corpus_steps(failed, passed):
+    """The step summary of failed and passed runs with these lengths; None does not parse."""
+    def run(n_steps):
+        if n_steps is None:
+            return json.dumps({"events": [{"type": "tool", "name": "bash"}], "tool_calls": []})
+        return json.dumps({"steps": [{"source": "agent", "message": "ok"}] * n_steps})
+
+    return contrastive_corpus_stats([
+        {"response_text": run(n_steps), "is_correct": is_correct}
+        for is_correct, lengths in ((False, failed), (True, passed)) for n_steps in lengths
+    ])["steps"]
+
+
+def test_corpus_step_means_leave_out_runs_that_do_not_parse():
+    # Failed runs take 40 steps and passed runs 30. Counting the five unparsed failures as
+    # 0 steps would average 20 and make failures look shorter than passes.
+    assert _corpus_steps([40] * 5 + [None] * 5, [30] * 10) == {
+        "mean_fail": 40.0, "mean_pass": 30.0, "n_fail": 5, "n_pass": 10,
+    }
+    assert _corpus_steps([40] * 10, [30] * 5 + [None] * 5) == {
+        "mean_fail": 40.0, "mean_pass": 30.0, "n_fail": 10, "n_pass": 5,
+    }
+
+
+def test_corpus_step_mean_is_unknown_when_no_run_of_that_outcome_parses():
+    assert _corpus_steps([None] * 3, [10, 20]) == {
+        "mean_fail": None, "mean_pass": 15.0, "n_fail": 0, "n_pass": 2,
+    }
+
+
 def test_parse_coverage_records_critical_on_unknown_dialect(monkeypatch):
     monkeypatch.setattr("autofa.diagnostics._DIAGNOSTICS", Diagnostics())
     # Structured-looking (has "tool_calls") but neither an ATIF nor a steps envelope.
@@ -569,6 +616,89 @@ def test_contrastive_stats_planted_tool():
     names = {t["name"]: t for t in contrastive_corpus_stats(items)["tools"]}
     assert names["evil_tool"]["lift"] is not None
     assert names["evil_tool"]["lift"] >= 1.0
+
+
+def _send_invoice_run(result, *, results_wrapper):
+    """A run that looks up an account, sends an invoice and always claims success."""
+    def observation(call_id, content):
+        if results_wrapper:
+            return {"results": [{"source_call_id": call_id, "content": content}]}
+        return content
+
+    lookup = json.dumps({"error": None, "errors": [], "status": "found"})
+    return json.dumps({"schema_version": "ATIF-v1.6", "agent": {"name": "billing"}, "steps": [
+        {"step_id": 1, "source": "agent", "message": "Looking up the account",
+         "tool_calls": [{"tool_call_id": "a", "function_name": "lookup", "arguments": {}}],
+         "observation": observation("a", lookup)},
+        {"step_id": 2, "source": "agent", "message": "Sending the invoice",
+         "tool_calls": [{"tool_call_id": "b", "function_name": "send", "arguments": {}}],
+         "observation": observation("b", result)},
+        {"step_id": 3, "source": "agent", "message": "The invoice was sent."},
+    ]})
+
+
+def _invoice_error_signatures(failed, passed, *, results_wrapper=False):
+    items = [{"response_text": _send_invoice_run(result, results_wrapper=results_wrapper),
+              "is_correct": is_correct}
+             for result, is_correct, n in ((failed, False, 2), (passed, True, 3))
+             for _ in range(n)]
+    return contrastive_corpus_stats(items)["error_signatures"]
+
+
+@pytest.mark.parametrize("results_wrapper", [False, True])
+@pytest.mark.parametrize("encode", [
+    lambda text: text,
+    lambda text: json.dumps({"ok": text == "Invoice queued", "message": text}),
+    lambda text: json.dumps([{"type": "text", "text": text}]),
+], ids=["text", "json", "blocks"])
+def test_error_signatures_do_not_depend_on_the_tool_result_format(encode, results_wrapper):
+    # 2 of 5 runs fail, all with this error: P(fail | error) / P(fail) = 1 / (2/5) = 2.5.
+    # The error line is the signature; the lookup's empty error fields report nothing.
+    assert _invoice_error_signatures(
+        encode("Error: mailbox unavailable\nInvoice not sent"), encode("Invoice queued"),
+        results_wrapper=results_wrapper,
+    ) == [{"signature": "Error: mailbox unavailable", "n_fail": 2, "n_pass": 0, "lift": 2.5}]
+
+
+@pytest.mark.parametrize("result, signature", [
+    ({"error": "mailbox unavailable"}, "error: mailbox unavailable"),
+    ({"error": {"code": None, "message": "mailbox unavailable"}},
+     "error.message: mailbox unavailable"),
+    ({"error": "Error: mailbox unavailable"}, "Error: mailbox unavailable"),
+])
+@pytest.mark.parametrize("results_wrapper", [False, True])
+def test_error_signatures_read_named_error_fields(result, signature, results_wrapper):
+    assert _invoice_error_signatures(
+        json.dumps(result), json.dumps({"error": None, "message": "Invoice queued"}),
+        results_wrapper=results_wrapper,
+    ) == [{"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
+
+
+@pytest.mark.parametrize("value", ["none", "None", " null ", "N/A", "false", "0", "OK", "success"])
+def test_error_signatures_ignore_an_error_field_that_says_there_was_none(value):
+    # These runs failed for another reason: the tool itself reported no error.
+    result = json.dumps({"error": value, "message": "Invoice queued"})
+    assert _invoice_error_signatures(result, result) == []
+
+
+def test_error_signatures_ignore_the_routing_fields_of_a_result():
+    run = json.dumps({"schema_version": "ATIF-v1.6", "agent": {"name": "billing"}, "steps": [
+        {"step_id": 1, "source": "agent", "message": "Sending the invoice",
+         "observation": {"results": [{
+             "source_call_id": "call-error-handler-1", "content": "Invoice queued",
+             "subagent_trajectory_ref": [{"trajectory_path": "runs/error-handler.json"}]}]}},
+    ]})
+    items = [{"response_text": run, "is_correct": is_correct} for is_correct in (False, True)]
+    assert contrastive_corpus_stats(items)["error_signatures"] == []
+
+
+@pytest.mark.parametrize("output, signature", [
+    ("exit code: {}", "exit code: N"),
+    ("Process finished, exit code {}\nbye", "exit code N"),
+])
+def test_error_signatures_exclude_a_zero_exit_code(output, signature):
+    assert _invoice_error_signatures(output.format(10), output.format(0)) == [
+        {"signature": signature, "n_fail": 2, "n_pass": 0, "lift": 2.5}]
 
 
 def test_diversity_infers_trace_strategy_and_surfaces():
