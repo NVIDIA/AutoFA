@@ -54,6 +54,18 @@ Aim for eight supported failure modes with high combined recall by end of day.
 
 Your agent installs AutoFA, picks the right workflow, monitors progress and summarizes the findings.
 
+> [!TIP]
+> **No logs yet? Test drive AutoFA on ours.** Paste this instead:
+>
+> ```text
+> Clone https://github.com/NVIDIA/AutoFA, read its AGENTS.md, set up AutoFA,
+> and classify five failures from the example ShellBench runs in eval_data.
+> ```
+>
+> The repo also includes LiveCodeBench runs for Inkling-Small, GLM-5.3-Flash and Nemotron 3.5 Super VL.
+> Prefer the command line? Follow the [tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md). Just looking?
+> [Open a finished report](https://nvidia.github.io/AutoFA/#dashboard) in your browser.
+
 ### Option B: run it yourself
 
 Install AutoFA and open its home menu:
@@ -87,25 +99,6 @@ Or skip the menu and go straight to a task:
 By default, `classify` and `preflight cheating` call an [LLM endpoint](#models-and-endpoints) that you
 configure. To run `classify` with your signed-in Claude Code or Codex instead, add
 `--first-pass agentic --second-pass off`.
-
-### Option C: try it without your own runs
-
-**In your browser:** [open the example reports](https://nvidia.github.io/AutoFA/#dashboard). There is
-nothing to install.
-
-**On your machine:** after the install in option B, classify five bundled ShellBench failures. This needs
-`zstd` and makes model calls:
-
-```bash
-mkdir -p eval_data/uncompressed
-zstd -dc eval_data/shellbench-astra.tar.zst | tar -xf - -C eval_data/uncompressed
-uv run --no-sync autofa classify --input eval_data/uncompressed/shellbench-astra/codex-gpt-6-astra-high \
-  --per-run 5 --first-pass agentic --second-pass off
-```
-
-The [tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) covers all the bundled runs: LiveCodeBench for
-`thinkingmachines/Inkling-Small`, `zai-org/GLM-5.3-Flash` and
-`nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16`, and ShellBench for two coding agents.
 
 ## See the results
 
@@ -245,6 +238,7 @@ See [LLM endpoints](https://github.com/NVIDIA/AutoFA/blob/main/docs/llm-endpoint
 | Topic | Guide |
 |---|---|
 | Terms used throughout AutoFA | [Glossary](https://github.com/NVIDIA/AutoFA/blob/main/docs/glossary.md) |
+| Example runs, ready-made reports and how to run them | [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) |
 | Agent-driven setup and operation | [Agent setup](https://github.com/NVIDIA/AutoFA/blob/main/docs/agent-setup.md) · [Driver supervision](https://github.com/NVIDIA/AutoFA/blob/main/docs/driver-supervision.md) · [Driver skill](https://github.com/NVIDIA/AutoFA/blob/main/agent-skills/autofa-driver/SKILL.md) |
 | Sessions, resume, batch runs and unattended discovery | [Running an analysis](https://github.com/NVIDIA/AutoFA/blob/main/docs/workflows.md) |
 | Inputs: local NeMo Gym / Harbor and remote EvalRDL | [Datasets and rollout selection](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md) · [Local imports and traces](https://github.com/NVIDIA/AutoFA/blob/main/docs/local-traces.md) |
