@@ -26,7 +26,7 @@ Users can switch to ``metadata`` or ``custom`` in the active AutoFA config.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -146,6 +146,91 @@ class FieldPolicy:
         return field in self.allowed
 
 
+# Ban first: if shared one-shot state slips past the identity check below
+# (e.g. a wrapper around the ban iterator), the ban list reads the names
+# first, so bans are preserved even if the allow side is starved.
+_FIELD_LISTS = ("banned_fields", "allowed_fields", "extra_allowed_fields")
+
+
+def _field_names(
+    name: str, value: Iterable[str], *, stored: bool = False
+) -> list[str]:
+    """Materialise one field-name setting, preserving every name exactly.
+
+    This is the only place field-name iterables are consumed. A bare string
+    is iterable, so without the first check a mistyped
+    allowed_fields = "response_text" silently becomes one-character names;
+    a mapping would silently become its keys. Stored settings (on Config,
+    re-read for every policy build) must additionally be re-readable
+    collections: consuming a one-shot iterator during validation would
+    leave later builds, or a retry after a failed construction, with no
+    names. Errors raised by the caller's iterator partway through
+    propagate unchanged; a partial list never reaches a policy.
+    """
+    if isinstance(value, (str, bytes, Mapping)):
+        raise ValueError(f"{name} must be a list of field names")
+    if stored and not isinstance(value, Collection):
+        raise ValueError(
+            f"{name} must be a list of field names, not a one-shot "
+            f"{type(value).__name__}; pass list(...)"
+        )
+    try:
+        iterator = iter(value)
+    except TypeError:
+        raise ValueError(f"{name} must be a list of field names") from None
+    if stored and iterator is value:
+        # A Collection whose iter() returns itself is one-shot in disguise.
+        raise ValueError(
+            f"{name} must be a list of field names, not a one-shot "
+            f"{type(value).__name__}; pass list(...)"
+        )
+    names = []
+    for index, field_name in enumerate(iterator):
+        if not isinstance(field_name, str):
+            raise ValueError(
+                f"{name} must be a list of field names; "
+                f"item {index} is {type(field_name).__name__}"
+            )
+        # Preserve the name exactly: dataset keys may carry leading or
+        # trailing whitespace, or be whitespace only or empty, and the
+        # sandbox matches keys exactly, so trimming or refusing here
+        # would move or drop a ban (or allow) for a different field.
+        names.append(field_name)
+    return names
+
+
+def _reject_shared_iterators(values: dict[str, Any]) -> None:
+    # One one-shot iterator cannot supply two settings: whichever read ran
+    # second would silently see no names, which can drop an explicit ban.
+    # Sharing a re-readable collection is fine; bans win in is_allowed.
+    seen: dict[int, str] = {}
+    for name in _FIELD_LISTS:
+        value = values[name]
+        if isinstance(value, Iterator):
+            if id(value) in seen:
+                raise ValueError(
+                    f"{seen[id(value)]} and {name} must not share one iterator"
+                )
+            seen[id(value)] = name
+
+
+def field_settings(cfg: Any) -> dict[str, Any]:
+    """Snapshot stored detector field settings from a config-like object.
+
+    Each list setting is copied into a fresh list (stored values must be
+    re-readable collections, never one-shot iterators), so callers can
+    validate the snapshot and write it back only once every check passes.
+    """
+    values = {
+        name: setting_value(cfg, name)
+        for name in ("detector_fields", "allow_metadata", *_FIELD_LISTS)
+    }
+    for name in _FIELD_LISTS:
+        if values[name] is not None:
+            values[name] = _field_names(name, values[name], stored=True)
+    return values
+
+
 def policy_from_settings(
     *,
     detector_fields: str | None = None,
@@ -154,24 +239,54 @@ def policy_from_settings(
     extra_allowed_fields: Iterable[str] | None = None,
     banned_fields: Iterable[str] | None = None,
 ) -> FieldPolicy:
-    """Build a FieldPolicy from config knobs."""
+    """Build a FieldPolicy from config knobs, rejecting mistyped settings.
+
+    This policy is the anti-cheat boundary, so it must never fail open:
+    a quoted ``allow_metadata = "false"`` in TOML is a string, and treating
+    it as truthy would silently allow grader metadata. Likewise an unknown
+    mode or a bare-string field list must be an error, not a guess.
+    """
     if allow_metadata is None:
         allow_metadata = default_value("allow_metadata")
+    if type(allow_metadata) is not bool:
+        raise ValueError("allow_metadata must be a boolean (true or false, unquoted)")
     if allowed_fields is None:
         allowed_fields = default_value("allowed_fields")
     if extra_allowed_fields is None:
         extra_allowed_fields = default_value("extra_allowed_fields")
     if banned_fields is None:
         banned_fields = default_value("banned_fields")
-    mode = (detector_fields or default_value("detector_fields")).strip().lower()
+    if detector_fields is None:
+        detector_fields = default_value("detector_fields")
+    if not isinstance(detector_fields, str):
+        raise ValueError("detector_fields must be content, metadata, or custom")
+    mode = detector_fields.strip().lower()
+    if mode not in {"content", "metadata", "custom"}:
+        raise ValueError(
+            f"detector_fields must be content, metadata, or custom, not {detector_fields!r}"
+        )
     if allow_metadata and mode == "content":
         mode = "metadata"
 
-    extra_banned = frozenset(banned_fields or ())
-    banned = LABEL_BANNED | extra_banned
-
-    custom = frozenset(f for f in (allowed_fields or ()) if f)
-    extra = frozenset(f for f in (extra_allowed_fields or ()) if f)
+    # Scalars are validated above, before any iterable is consumed, and the
+    # policy is built only after all three lists are read in full.
+    _reject_shared_iterators({
+        "banned_fields": banned_fields,
+        "allowed_fields": allowed_fields,
+        "extra_allowed_fields": extra_allowed_fields,
+    })
+    banned = LABEL_BANNED | frozenset(_field_names("banned_fields", banned_fields))
+    # "" on the allow side is a placeholder, not a column: base dropped it,
+    # so a custom list of only "" still falls back to the default content
+    # fields below instead of authorising the empty-named key. A banned ""
+    # is kept exactly, like every other banned name.
+    custom = frozenset(
+        name for name in _field_names("allowed_fields", allowed_fields) if name
+    )
+    extra = frozenset(
+        name for name in _field_names("extra_allowed_fields", extra_allowed_fields)
+        if name
+    )
 
     if mode == "metadata":
         # Ban labels only; metadata/grader fields allowed (user opted in).
@@ -206,13 +321,7 @@ def get_field_policy(cfg: Any | None = None) -> FieldPolicy:
         from autofa.config import load_config
 
         cfg = load_config()
-    return policy_from_settings(
-        detector_fields=setting_value(cfg, "detector_fields"),
-        allow_metadata=bool(setting_value(cfg, "allow_metadata")),
-        allowed_fields=setting_value(cfg, "allowed_fields") or [],
-        extra_allowed_fields=setting_value(cfg, "extra_allowed_fields") or [],
-        banned_fields=setting_value(cfg, "banned_fields") or [],
-    )
+    return policy_from_settings(**field_settings(cfg))
 
 
 class _FieldAccessVisitor(ast.NodeVisitor):

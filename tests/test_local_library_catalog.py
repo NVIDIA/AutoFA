@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from autofa.config import Config
 from autofa.core.library import FunctionLibrary
 from autofa.data.reference_data import make_local_reference_data
 from autofa.reports.failure_cards import _extract_autofa_data, build_data, render_html
@@ -363,7 +362,8 @@ def test_custom_catalog_root_and_profile_runs_are_used(tmp_path, monkeypatch):
     custom = tmp_path / "custom-catalog"
     monkeypatch.setenv("AUTOFA_HOME", str(profile))
     monkeypatch.setattr(LocalCatalog, "refresh_interval", 0)
-    monkeypatch.setattr("autofa.config.load_config", lambda: Config(library_root=str(custom)))
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(f'library_root = "{custom}"\n')
     save_library(custom / "custom" / "test" / "library.json", model="custom")
     save_library(profile / "runs" / "mine" / "library.json", model="profile-run")
     save_library(tmp_path / "other-profile" / "runs" / "other" / "library.json", model="other")

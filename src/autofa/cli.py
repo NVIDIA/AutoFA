@@ -23,6 +23,7 @@ from autofa.config import (
     list_runs,
     load_config,
     load_dotenv,
+    load_service_config,
     runs_root,
     validate_analysis_outputs,
     validate_min_failure_modes,
@@ -298,9 +299,12 @@ def main(argv: list[str] | None = None) -> None:
             "Analysis overrides apply to New/Continue; Resume uses the saved scope"
         )
 
+    # serve/login/logout never build a detector field policy, so detector
+    # field settings must not stop them (see load_service_config).
+    library_command = cmd in {"serve", "login", "logout"}
     try:
-        cfg_path = (ensure_default_config(require_harness=False) if cmd == "serve"
-                    else ensure_default_config())
+        cfg_path = ensure_default_config(
+            require_harness=cmd != "serve", field_policy=not library_command)
     except HarnessNotFoundError as exc:
         parser.exit(1, f"autofa: {exc}\n")
 
@@ -332,7 +336,7 @@ def main(argv: list[str] | None = None) -> None:
         status_lines.append(tune.summary())
 
     with ExitStack() as lifecycle:
-        if cmd not in {"serve", "login", "logout"}:
+        if not library_command:
             from autofa.local_service import dashboard_url_from_config
 
             try:
@@ -493,7 +497,7 @@ def _login() -> None:
     from autofa.data.remote_library_auth import login_to_remote_library
 
     try:
-        login_to_remote_library(load_config(), console=console)
+        login_to_remote_library(load_service_config(), console=console)
     except KeyboardInterrupt:
         cancel_action("Login cancelled; no credential was saved.")
 
@@ -501,7 +505,7 @@ def _login() -> None:
 def _logout() -> None:
     from autofa.data.remote_library_auth import logout_from_remote_library
 
-    logout_from_remote_library(load_config(), console=console)
+    logout_from_remote_library(load_service_config(), console=console)
 
 
 def _home(args, *, status_lines: list[str] | None = None) -> None:

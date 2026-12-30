@@ -8,6 +8,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import tomllib
 from contextlib import nullcontext
 from dataclasses import asdict, fields, replace
@@ -336,6 +337,284 @@ def test_invalid_legacy_config_is_not_copied_or_silently_replaced(project):
         config.load_config()
     assert not (root / "autofa.toml").exists()
     assert legacy.read_text() == 'analysis_focus = "unterminated'
+
+
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+    '[[banned_fields]]\nname = "judge_text"',
+    'remote_library_mode = "hybrid"',
+])
+def test_semantically_invalid_legacy_config_is_not_copied(project, line):
+    # A legacy profile that parses but fails validation must not be copied:
+    # the project copy would shadow the original, so repairing the legacy
+    # file alone could no longer recover the checkout.
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text(line + "\n")
+    with pytest.raises(ValueError, match=re.escape(str(legacy))) as excinfo:
+        config.load_config()
+    assert "No project config was created" in str(excinfo.value)
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == line + "\n"
+
+
+def test_repaired_legacy_config_is_imported_after_refusal(project):
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('allow_metadata = "false"\n')
+    with pytest.raises(ValueError, match="allow_metadata"):
+        config.load_config()
+    assert not (root / "autofa.toml").exists()
+    repaired = 'allow_metadata = false\nbanned_fields = ["judge_text", " judge_text", " "]\n'
+    legacy.write_text(repaired)
+    cfg = config.load_config()
+    assert cfg.allow_metadata is False
+    assert cfg.banned_fields == ["judge_text", " judge_text", " "]
+    assert repaired in (root / "autofa.toml").read_text()
+    assert legacy.read_text() == repaired
+
+
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+])
+def test_service_config_reads_detector_invalid_legacy_in_place(project, line):
+    # serve/login/logout never build a field policy, so a legacy profile
+    # rejected only for detector settings is read in place by them: not
+    # imported (the copy would shadow the legacy file for detector
+    # commands) and not written. Detector loads still refuse it.
+    from autofa.core.fields import get_field_policy
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    text = line + '\nlibrary_root = "lib"\n'
+    legacy.write_text(text)
+    assert config.ensure_default_config(
+        require_harness=False, field_policy=False) == legacy
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == text
+    cfg = config.load_service_config()
+    assert cfg.resolved_library_root() == (home / ".autofa/lib").resolve()
+    with pytest.raises(ValueError, match="detector_fields|allow_metadata|_fields"):
+        get_field_policy(cfg)
+    with pytest.raises(ValueError, match="No project config was created"):
+        config.load_config()
+    assert not (root / "autofa.toml").exists()
+    assert legacy.read_text() == text
+
+
+def test_cli_serve_starts_with_detector_invalid_legacy(project, monkeypatch):
+    from autofa_library_server import local
+    from autofa_library_server.config import Settings
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('allow_metadata = "false"\nlibrary_root = "lib"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    seen = []
+
+    def fake_serve(**kwargs):
+        settings = Settings()
+        seen.append((kwargs, settings.library_dir, settings.data_api_base_url))
+
+    monkeypatch.setattr(local, "serve", fake_serve)
+    cli.main(["serve", "--port", "9876"])
+    assert seen == [({"port": 9876, "host": "127.0.0.1"},
+                     (home / ".autofa/lib").resolve(), "")]
+    assert not (root / "autofa.toml").exists()
+
+
+@pytest.mark.parametrize("where", ["project", "legacy", "explicit"])
+def test_cli_logout_with_detector_invalid_profile_revokes_and_deletes(
+        project, monkeypatch, where):
+    from autofa.data import remote_library_auth as auth
+
+    root, home = project
+    text = ('allow_metadata = "false"\nremote_library_mode = "cloud"\n'
+            'remote_library_base_url = "https://example.test"\n')
+    if where == "project":
+        (root / "autofa.toml").write_text(text)
+    elif where == "explicit":
+        explicit = root / "custom.toml"
+        explicit.write_text(text)
+        monkeypatch.setenv("AUTOFA_CONFIG", str(explicit))
+    else:
+        legacy = home / ".autofa/config.toml"
+        legacy.parent.mkdir()
+        legacy.write_text(text)
+    events = []
+
+    class Store:
+        def get_token(self, base_url):
+            events.append(("get", base_url))
+            return "autofa_cli_test"
+
+        def delete_token(self, base_url):
+            events.append(("delete", base_url))
+            return True
+
+    class Client:
+        def __init__(self, base_url, **kwargs):
+            events.append(("client", base_url))
+
+        def revoke_cli_token(self):
+            events.append(("revoke",))
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(auth, "KeyringCredentialStore", Store)
+    monkeypatch.setattr(auth, "RemoteLibraryClient", Client)
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    cli.main(["logout"])
+    assert events == [("get", "https://example.test"),
+                      ("client", "https://example.test"),
+                      ("revoke",), ("delete", "https://example.test")]
+    if where == "legacy":
+        assert not (root / "autofa.toml").exists()
+
+
+def test_cli_login_with_detector_invalid_profile(project, monkeypatch, capsys):
+    root, _home = project
+    (root / "autofa.toml").write_text(
+        'allow_metadata = "false"\n'
+        'remote_library_base_url = "http://127.0.0.1:8765"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    cli.main(["login"])
+    assert "no sign-in is required" in capsys.readouterr().out
+
+
+def test_service_commands_still_reject_other_invalid_settings(
+        project, monkeypatch, capsys):
+    # Only the detector check is scoped out; a setting serve/logout were
+    # already blocked on before this PR still blocks them, with no copy.
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    legacy.write_text('remote_library_mode = "hybrid"\n')
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    with pytest.raises(ValueError, match="No project config was created"):
+        cli.main(["serve"])
+    assert not (root / "autofa.toml").exists()
+    (root / "autofa.toml").write_text('remote_library_mode = "hybrid"\n')
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["logout"])
+    assert excinfo.value.code == 1
+    assert "remote_library_mode" in capsys.readouterr().out
+
+
+def test_cli_serve_still_imports_valid_legacy(project, monkeypatch):
+    from autofa_library_server import local
+
+    root, home = project
+    legacy = home / ".autofa/config.toml"
+    legacy.parent.mkdir()
+    text = 'allow_metadata = false\nbanned_fields = ["judge_text"]\n'
+    legacy.write_text(text)
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(local, "serve", lambda **kwargs: None)
+    cli.main(["serve"])
+    assert text in (root / "autofa.toml").read_text()
+    assert legacy.read_text() == text
+
+
+@pytest.mark.parametrize("line", [
+    'allow_metadata = "false"',
+    'detector_fields = "metdata"',
+    'allowed_fields = "response_text"',
+    'banned_fields = "judge_text"',
+])
+def test_mistyped_detector_field_settings_are_rejected(project, line):
+    root, _ = project
+    (root / "autofa.toml").write_text(line + "\n")
+    with pytest.raises(ValueError, match="detector_fields|allow_metadata|_fields"):
+        config.load_config()
+
+
+@pytest.mark.parametrize("name", [
+    "allowed_fields", "extra_allowed_fields", "banned_fields",
+])
+def test_config_rejects_one_shot_field_settings(name):
+    # Stored settings are re-read on every policy build, so a one-shot
+    # iterable cannot be stored: consuming it during validation would leave
+    # later builds (or a retry after a failed construction) with no names.
+    # policy_from_settings still accepts any iterable for a one-off build.
+    with pytest.raises(ValueError, match="one-shot"):
+        config.Config(**{name: (field for field in ["judge_text"])})
+
+
+def test_failed_config_leaves_caller_ban_list_intact():
+    from autofa.core.fields import get_field_policy
+
+    bans = ["judge_text"]
+    with pytest.raises(ValueError, match="remote_library_mode"):
+        config.Config(
+            detector_fields="metadata",
+            banned_fields=bans,
+            remote_library_mode="bogus",
+        )
+    assert bans == ["judge_text"]
+    cfg = config.Config(detector_fields="metadata", banned_fields=bans)
+    assert not get_field_policy(cfg).is_allowed("judge_text")
+    # Stable across repeated policy builds from the stored settings.
+    assert get_field_policy(cfg).banned == get_field_policy(cfg).banned
+
+
+def test_config_stores_snapshot_not_caller_list():
+    from autofa.core.fields import get_field_policy
+
+    bans = ["judge_text"]
+    cfg = config.Config(detector_fields="metadata", banned_fields=bans)
+    bans.append("response_text")
+    assert cfg.banned_fields == ["judge_text"]
+    assert get_field_policy(cfg).is_allowed("response_text")
+
+    cfg = config.Config(banned_fields=("judge_text",), allowed_fields={"custom_text"})
+    assert cfg.banned_fields == ["judge_text"]
+    assert cfg.allowed_fields == ["custom_text"]
+
+
+def test_config_invalid_field_list_writes_nothing_back():
+    bans = ["judge_text", 1]
+    with pytest.raises(ValueError, match="banned_fields"):
+        config.Config(banned_fields=bans)
+    assert bans == ["judge_text", 1]
+
+
+@pytest.mark.parametrize("cfg", [
+    {"detector_fields": "metadata",
+     "banned_fields": (name for name in ["judge_text"])},
+    SimpleNamespace(detector_fields="metadata", allow_metadata=False,
+                    allowed_fields=[], extra_allowed_fields=[],
+                    banned_fields=(name for name in ["judge_text"])),
+])
+def test_get_field_policy_rejects_generator_on_cfg_like(cfg):
+    from autofa.core.fields import get_field_policy
+
+    with pytest.raises(ValueError, match="one-shot"):
+        get_field_policy(cfg)
+
+
+def test_get_field_policy_rejects_generator_assigned_after_construction():
+    from autofa.core.fields import get_field_policy
+
+    cfg = config.Config(detector_fields="metadata")
+    cfg.banned_fields = (name for name in ["judge_text"])
+    with pytest.raises(ValueError, match="one-shot"):
+        get_field_policy(cfg)
+
+
+def test_default_field_lists_not_shared_between_configs():
+    first = config.Config()
+    first.banned_fields.append("judge_text")
+    assert "judge_text" not in config.Config().banned_fields
 
 
 def test_agent_prompt_identifies_actual_config_source(project):
