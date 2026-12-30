@@ -17,6 +17,8 @@ import pytest
 from autofa.taxonomy import report
 from autofa.taxonomy.schema import TAXONOMY_V0_PATH, TAXONOMY_V1_PATH, load_taxonomy
 
+from support.task_support import run_node
+
 NO_SUP = report.NO_SUPPORTED_CODE
 
 
@@ -796,6 +798,79 @@ def test_taxonomy_terms_require_a_canonical_hash_match(tmp_path: Path) -> None:
     custom = next(term for term in matched["taxonomy_terms"] if term["code"] == "OWN-RSN")
     assert custom["definition"] == "Custom definition"
     assert matched["rollouts"][0]["judgments"][0]["fault_side"] == "custom-side"
+
+
+def _report_on_leaves_without_codes(tmp_path: Path) -> dict[str, object]:
+    """Two judges, three rollouts; ``code`` is optional, so the leaves have only IDs."""
+    # `constructor` is a valid ID and also a property of every plain JavaScript object.
+    leaves = [("constructor", "Wrong constructor", "model"),
+              ("faulty_test", "Faulty test", "benchmark")]
+    taxonomy = tmp_path / "taxonomy.json"
+    taxonomy.write_text(json.dumps({
+        "id": "custom", "name": "Custom taxonomy", "version": "1",
+        "root": {"id": "root", "label": "Failure", "description": "Failure", "children": [
+            {"id": leaf, "label": label, "description": f"{label} definition", "fault_side": side}
+            for leaf, label, side in leaves
+        ]},
+    }), encoding="utf-8")
+    labels = {node.id: node.label for node in load_taxonomy(taxonomy).leaves()}
+    picks = {"judge-a": ["constructor", "faulty_test", "faulty_test"],
+             "judge-b": ["faulty_test", "faulty_test", "faulty_test"]}
+    results = _write_jsonl(tmp_path / "results.jsonl", [
+        _result_record(
+            f"r{index}", model=judge, taxonomy_sha256=report._taxonomy_sha256(taxonomy),
+            selected_code=None, selected_leaf_id=leaf, selected_label=labels[leaf],
+            selected_path=["Failure", labels[leaf]],
+            first_pass={"method": "llm", "status": "completed", "selected_code": None,
+                        "selected_leaf_id": "constructor", "rationale": "First look."},
+            second_pass={"method": "llm", "status": "completed",
+                         "outcome": "confirmed" if leaf == "constructor" else "revised"},
+        )
+        for judge, chosen in picks.items() for index, leaf in enumerate(chosen)
+    ])
+    return report.build_report([results], taxonomy=taxonomy)
+
+
+def test_leaves_without_codes_keep_their_identity_definition_and_fault_side(tmp_path: Path) -> None:
+    data = _report_on_leaves_without_codes(tmp_path)
+
+    judgments = [item for rollout in data["rollouts"] for item in rollout["judgments"]]
+    assert {(item["selected_code"], item["fault_side"]) for item in judgments} == {
+        ("constructor", "model"), ("faulty_test", "benchmark"),
+    }
+    terms = {term["code"]: term["definition"] for term in data["taxonomy_terms"]}
+    assert terms["faulty_test"] == "Faulty test definition"
+
+
+def test_page_counts_and_compares_leaves_without_codes_separately(tmp_path: Path) -> None:
+    data = _report_on_leaves_without_codes(tmp_path)
+    lines = report.HTML.splitlines()
+    page = json.loads(run_node("\n".join([
+        f"const D = {json.dumps(data)}, nodes = {{}};",
+        "const document = {getElementById: id => nodes[id] ??= {}};",
+        "const selectedJudgeName = () => 'Judge A', lead = c => c, picks = () => [];",
+        "const filtered = () => D.rollouts.map(rollout => rollout.judgments[0]);",
+        *(next(line for line in lines if line.startswith(prefix)) for prefix in (
+            "const PAGE_SIZE=", "const esc=", "const pct=", "const trunc=", "const color=",
+            "const RESERVED=", "const shownCode=", "const topModes=", "function modeName(",
+            "function pairStats(",
+        )),
+        report.HTML[report.HTML.index("function renderModeGroups("):
+                    report.HTML.index("function sortRows(")],
+        "const c = D.rollouts[2].judgments[0];",
+        next(line for line in lines if line.startswith("  const firstPass=")),
+        "renderOverview();",
+        "console.log(JSON.stringify({chart: nodes['aggregate-chart'].innerHTML,",
+        "  groups: nodes['composition-chart'].innerHTML, cards: nodes['mode-cards'].innerHTML,",
+        "  firstPass, agreement: pairStats(D.rollouts, 'Judge A', 'Judge B')}));",
+    ])))
+
+    # Judge A chose one leaf once and the other twice; Judge B agreed on two of three rollouts.
+    assert "Faulty test · 66.7%" in page["chart"] and "Wrong constructor · 33.3%" in page["chart"]
+    assert "2 · 66.7%" in page["groups"] and "1 · 33.3%" in page["groups"]
+    assert page["cards"].count("<article") == 2 and ">constructor</button>" in page["cards"]
+    assert page["agreement"] == {"overlap": 3, "exact": 2, "family": 2}
+    assert "<b>constructor</b>" in page["firstPass"]
 
 
 @pytest.mark.parametrize("path", [TAXONOMY_V0_PATH, TAXONOMY_V1_PATH], ids=["v0", "v1"])
