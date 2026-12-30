@@ -21,15 +21,16 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%) or drifted off the goal (15%), the harness dropped a constraint (10%), the grader rejected a valid answer (20%), and 5% do not have enough evidence." width="900">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%), drifted off the goal (15%) or deleted a failing test (10%, a new cause found by discovery), the harness dropped a constraint (10%), or the grader rejected a valid answer (15%)." width="900">
   </picture>
 </p>
 
 **AutoFA is automated failure analysis for models and agent harnesses.** A reward tells you
 *that* an agent failed, not *why*. AutoFA is a toolkit for reading completed evaluation runs (local
 **NeMo Gym** and **Harbor** folders or remote **EvalRDL** runs) and separating their failures by cause
-and by who is at fault, as in the illustrative run above. It works from complementary angles:
-bottom-up discovery and top-down taxonomy classification run in parallel on the same data.
+and by who is at fault, as in the illustrative run above. It works from complementary angles, in
+parallel on the same data: top-down taxonomy classification labels known causes, and bottom-up
+discovery finds new ones.
 
 ## Quick start
 
