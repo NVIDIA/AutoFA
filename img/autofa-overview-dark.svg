@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 412" width="1000" height="412" role="img" aria-labelledby="title desc">
   <title id="title">AutoFA overview</title>
-  <desc id="desc">Evaluation runs from NeMo Gym or Harbor first pass optional preflight cheating checks. Two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy category can be explored further with failure discovery. Results are saved as reports and a browsable failure library. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
+  <desc id="desc">Evaluation runs from NeMo Gym or Harbor can first get an optional preflight cheating check. Two complementary workflows follow: top-down taxonomy classification and bottom-up failure discovery, which can include efficiency metrics. Optionally, one taxonomy failure mode can be explored further with failure discovery. Results are saved as reports and a browsable failure library. A coding agent with the autofa skill can configure, launch and monitor every workflow.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker>
     <marker id="arrow-green" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#76B900"/></marker>
@@ -58,7 +58,7 @@
   <!-- Optional hand-off: a taxonomy category can be explored further with discovery -->
   <line x1="412" y1="208" x2="412" y2="244" stroke="#4aa8ff" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-blue)"/>
   <text x="424" y="231" class="tag" style="fill:#4aa8ff">OPTIONAL</text>
-  <text x="502" y="231" class="s" style="font-size:14px">dig into one category</text>
+  <text x="502" y="231" class="s" style="font-size:14px">dig into one failure mode</text>
 
   <!-- Discovery lane, with efficiency as part of it -->
   <rect x="380" y="246" width="306" height="144" rx="12" fill="#161b22" stroke="#76B900" stroke-width="1.5"/>
