@@ -14,7 +14,7 @@
 [![Agents](https://img.shields.io/badge/runs%20with-Claude%20Code%20%7C%20Codex-76B900)](#quick-start)
 [![Reads](https://img.shields.io/badge/reads-NeMo%20Gym%20%7C%20Harbor%20%7C%20EvalRDL-76B900)](https://github.com/NVIDIA/AutoFA/blob/main/docs/datasets.md)
 
-[Quick start](#quick-start) · [Demo](https://nvidia.github.io/AutoFA/#demo) · [Example report](https://nvidia.github.io/AutoFA/#dashboard) · [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) · [Workflows](#workflows) · [Documentation](#documentation) · [Blog](https://huggingface.co/blog/nvidia/autofa) · [Contributing](https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md)
+[Quick start](#quick-start) · [Demo](https://nvidia.github.io/AutoFA/#demo) · [Tutorial](https://github.com/NVIDIA/AutoFA/blob/main/eval_data/README.md) · [Workflows](#workflows) · [Documentation](#documentation) · [Contributing](https://github.com/NVIDIA/AutoFA/blob/main/CONTRIBUTING.md)
 
 </div>
 
