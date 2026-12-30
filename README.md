@@ -20,8 +20,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-causes-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%) or drifted off the goal (15%), the harness dropped a constraint (10%), the grader rejected a valid answer (20%), and 5% do not have enough evidence." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-causes.svg" alt="Illustrative example: 240 failed rollouts all report the same symptom, tests failed. AutoFA separates them by cause: the model stopped early (30%), ignored a tool error (20%) or drifted off the goal (15%), the harness dropped a constraint (10%), the grader rejected a valid answer (20%), and 5% do not have enough evidence." width="900">
   </picture>
 </p>
 
@@ -110,7 +110,7 @@ See the [failure library guide](https://github.com/NVIDIA/AutoFA/blob/main/docs/
 Results persist under `~/.autofa/`.
 
 <p align="center">
-  <a href="https://nvidia.github.io/AutoFA/#dashboard"><img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-report.png" alt="An AutoFA report open on one failed rollout. It names the failure mode and the side at fault, describes the observed failure, and points to event 2 in the trace, where the unrecovered error first appears." width="820"></a>
+  <a href="https://nvidia.github.io/AutoFA/#dashboard"><img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-report.png" alt="An AutoFA report open on one failed rollout. It names the failure mode and the side at fault, describes the observed failure, and points to event 2 in the trace, where the unrecovered error first appears." width="820"></a>
 </p>
 
 ## What it does
@@ -146,8 +146,8 @@ structure (43%), objects or attributes (31%) and quantities (11%).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-overview-dark.svg">
-    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/main/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym, Harbor and EvalRDL runs pass optional preflight cheating checks, then two complementary workflows run in parallel: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy category can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-overview-dark.svg">
+    <img src="https://raw.githubusercontent.com/NVIDIA/AutoFA/refs/heads/docs/readme-refresh/img/autofa-overview.svg" alt="AutoFA overview: NeMo Gym, Harbor and EvalRDL runs pass optional preflight cheating checks, then two complementary workflows run in parallel: top-down taxonomy classification and bottom-up failure discovery (with optional efficiency metrics); optionally, one taxonomy category can be explored further with failure discovery. Results land in a browsable failure library, and a coding agent can drive every workflow." width="900">
   </picture>
 </p>
 
