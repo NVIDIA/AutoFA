@@ -721,10 +721,9 @@ def _office_pdf(path: Path, kind: str, output_dir: Path) -> Path:
                         )
     finally:
         package.close()
-    directory = Path(tempfile.mkdtemp(prefix="office-render-", dir=output_dir))
-    source = directory / f"source.{kind}"
+    source = output_dir / f"source.{kind}"
     shutil.copyfile(path, source)
-    profile = directory / "profile"
+    profile = output_dir / "profile"
     user = profile / "user"
     user.mkdir(parents=True)
     # Isolated profile prevents macros, link refresh, and inherited user extensions.
@@ -747,7 +746,7 @@ def _office_pdf(path: Path, kind: str, output_dir: Path) -> Path:
             "--convert-to",
             "pdf",
             "--outdir",
-            str(directory),
+            str(output_dir),
             str(source),
         ],
         stdin=subprocess.DEVNULL,
@@ -755,7 +754,7 @@ def _office_pdf(path: Path, kind: str, output_dir: Path) -> Path:
         timeout=OFFICE_RENDER_TIMEOUT,
         check=False,
     )
-    target = directory / "source.pdf"
+    target = output_dir / "source.pdf"
     if completed.returncode or not target.is_file():
         raise ArtifactContentError("LibreOffice did not produce a PDF representation.")
     return target
@@ -804,8 +803,11 @@ def render_artifact(
             image, count, limitations = _render_pdf(path, page)
             locator = f"page:{page}"
         elif kind in {"docx", "xlsx", "pptx"}:
-            converted = _office_pdf(path, kind, output_dir)
-            image, count, limitations = _render_pdf(converted, page)
+            with tempfile.TemporaryDirectory(
+                prefix="office-render-", dir=output_dir
+            ) as staging:
+                converted = _office_pdf(path, kind, Path(staging))
+                image, count, limitations = _render_pdf(converted, page)
             locator = f"page:{page}"
             limitations.append(
                 "Office rendering is a print-layout conversion, not a native text locator; "

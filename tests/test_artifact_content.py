@@ -306,6 +306,42 @@ def test_office_renderer_refuses_active_external_formulas(tmp_path, monkeypatch)
     assert result["status"] == "error" and not result["complete"]
 
 
+def test_office_renderer_cleans_up_temporary_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(content, "office_executable", lambda: "/mock/libreoffice")
+    path = document(tmp_path / "report.docx")
+
+    def succeed(cmd, **_kwargs):
+        outdir = Path(cmd[cmd.index("--outdir") + 1])
+        pdf(outdir / "source.pdf")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(content.subprocess, "run", succeed)
+    success_dir = tmp_path / "render-success"
+    rendered = content.render_artifact(path, output_dir=success_dir, page=1)
+    assert rendered["status"] == "available" and rendered["complete"]
+    assert list(success_dir.iterdir()) == [Path(rendered["path"])]
+
+    bad_page_dir = tmp_path / "render-bad-page"
+    bad_page = content.render_artifact(path, output_dir=bad_page_dir, page=2)
+    assert bad_page["status"] == "error" and not bad_page["complete"]
+    assert list(bad_page_dir.iterdir()) == []
+
+    monkeypatch.setattr(content.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=1))
+    fail_dir = tmp_path / "render-fail"
+    failed = content.render_artifact(path, output_dir=fail_dir, page=1)
+    assert failed["status"] == "error" and not failed["complete"]
+    assert list(fail_dir.iterdir()) == []
+
+    def timeout(cmd, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+
+    monkeypatch.setattr(content.subprocess, "run", timeout)
+    timeout_dir = tmp_path / "render-timeout"
+    timed_out = content.render_artifact(path, output_dir=timeout_dir, page=1)
+    assert timed_out["status"] == "error" and not timed_out["complete"]
+    assert list(timeout_dir.iterdir()) == []
+
+
 def test_unsupported_and_invalid_encoding_are_explicit(tmp_path):
     path = tmp_path / "data.bin"
     path.write_bytes(b"\xff\x80")
