@@ -106,7 +106,10 @@ def load_run_spec(path: str | Path) -> RunSpec | TaxonomyWorkflowSpec:
     local_folder = None
     if local_value is not None:
         local_text = _text(local_value, "source.local_folder")
-        local_folder = (resolved.parent / local_text).expanduser().resolve()
+        folder = Path(local_text).expanduser()
+        local_folder = (
+            (resolved.parent / folder).resolve() if not folder.is_absolute() else folder.resolve()
+        )
     if (evalrdl_url is None) == (local_folder is None):
         raise ValueError("source must define exactly one of evalrdl_url or local_folder")
     refresh = _boolean(source_raw.get("refresh", False), "source.refresh")
