@@ -516,21 +516,15 @@ def resolved_behavior_purity(scores: dict[str, Any] | None) -> float | None:
         or scores.get("claim_calibration") is not None
         or scores.get("specificity_rationale") is not None
     )
-    raw = scores.get("behavior_purity")
-    if judged:
-        if raw is None:
-            return 0.0
-        return float(raw)
-    # Unjudged: ignore missing or placeholder 0.0 from evaluate.
-    if raw is None:
+    # Judge metadata without a value is unmeasured, not a measured zero.
+    # Invalid saved values (NaN, bool, out of range, non-numeric) are unknown.
+    val = _rate(scores.get("behavior_purity"))
+    if val is None:
         return None
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
+    if not judged and val == 0.0:
+        # Unjudged placeholder 0.0 from evaluate is not a zero score.
         return None
-    if val == 0.0:
-        return None
-    # Non-zero without judge metadata (legacy) — treat as a real score.
+    # A measured judged 0.0 and non-zero legacy values are real scores.
     return val
 
 
@@ -569,26 +563,9 @@ def resolved_behavior_specificity(scores: dict[str, Any] | None) -> float | None
         or scores.get("behavior_n_completed") == 0
     ):
         return None
-    judged = (
-        scores.get("judge_backend") is not None
-        or scores.get("behavior_n_judged") is not None
-        or scores.get("specificity_rationale") is not None
-        or (
-            scores.get("behavior_specificity") is not None
-            and scores.get("judge_rationale") is not None
-        )
-    )
-    raw = scores.get("behavior_specificity")
-    if raw is None:
-        return None
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if not judged:
-        # Heuristic stamp without judge metadata still counts when explicitly set.
-        return val
-    return val
+    # Invalid saved values are unknown. A valid explicit stamp without judge
+    # metadata still counts, as before.
+    return _rate(scores.get("behavior_specificity"))
 
 
 def format_behavior_specificity(scores: dict[str, Any] | None) -> str:
