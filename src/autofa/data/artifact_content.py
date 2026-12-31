@@ -721,48 +721,43 @@ def _office_pdf(path: Path, kind: str, output_dir: Path) -> Path:
                         )
     finally:
         package.close()
-    directory = Path(tempfile.mkdtemp(prefix="office-render-", dir=output_dir))
-    try:
-        source = directory / f"source.{kind}"
-        shutil.copyfile(path, source)
-        profile = directory / "profile"
-        user = profile / "user"
-        user.mkdir(parents=True)
-        # Isolated profile prevents macros, link refresh, and inherited user extensions.
-        (user / "registrymodifications.xcu").write_text(
-            '<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">'
-            '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
-            '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>'
-            '<item oor:path="/org.openoffice.Office.Calc/Content/Update">'
-            '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>',
-            encoding="utf-8",
-        )
-        completed = subprocess.run(
-            [
-                executable,
-                "-env:UserInstallation=" + profile.as_uri(),
-                "--headless",
-                "--nologo",
-                "--nodefault",
-                "--norestore",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(directory),
-                str(source),
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=OFFICE_RENDER_TIMEOUT,
-            check=False,
-        )
-        target = directory / "source.pdf"
-        if completed.returncode or not target.is_file():
-            raise ArtifactContentError("LibreOffice did not produce a PDF representation.")
-        return target
-    except BaseException:
-        shutil.rmtree(directory, ignore_errors=True)
-        raise
+    source = output_dir / f"source.{kind}"
+    shutil.copyfile(path, source)
+    profile = output_dir / "profile"
+    user = profile / "user"
+    user.mkdir(parents=True)
+    # Isolated profile prevents macros, link refresh, and inherited user extensions.
+    (user / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>'
+        '<item oor:path="/org.openoffice.Office.Calc/Content/Update">'
+        '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>',
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [
+            executable,
+            "-env:UserInstallation=" + profile.as_uri(),
+            "--headless",
+            "--nologo",
+            "--nodefault",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(output_dir),
+            str(source),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=OFFICE_RENDER_TIMEOUT,
+        check=False,
+    )
+    target = output_dir / "source.pdf"
+    if completed.returncode or not target.is_file():
+        raise ArtifactContentError("LibreOffice did not produce a PDF representation.")
+    return target
 
 
 def render_artifact(

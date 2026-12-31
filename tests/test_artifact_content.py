@@ -337,9 +337,8 @@ def test_office_renderer_cleans_up_temporary_directory(tmp_path, monkeypatch):
 
     monkeypatch.setattr(content.subprocess, "run", timeout)
     timeout_dir = tmp_path / "render-timeout"
-    timeout_dir.mkdir()
-    with pytest.raises(subprocess.TimeoutExpired):
-        content._office_pdf(path, "docx", timeout_dir)
+    timed_out = content.render_artifact(path, output_dir=timeout_dir, page=1)
+    assert timed_out["status"] == "error" and not timed_out["complete"]
     assert list(timeout_dir.iterdir()) == []
 
 
