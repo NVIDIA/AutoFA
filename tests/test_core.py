@@ -314,6 +314,19 @@ def test_quality_badge_scored_vs_empty():
     judged_zero = {**stamped, "judge_backend": "claude_agent_sdk", "behavior_n_judged": 8}
     assert resolved_behavior_purity(judged_zero) == 0.0
 
+    # Judge metadata without a purity value is unmeasured, not a measured zero.
+    judged_missing = {"judge_backend": "claude_agent_sdk", "behavior_n_judged": 8,
+                      "behavior_n_completed": 8}
+    assert resolved_behavior_purity(judged_missing) is None
+
+    # Invalid saved rates are unknown, never passed through or fabricated.
+    for bad in (float("nan"), float("inf"), True, 1.5, -0.1, "0.9", []):
+        assert resolved_behavior_purity(
+            {"judge_backend": "claude_agent_sdk", "behavior_purity": bad}) is None
+        assert resolved_behavior_specificity({"behavior_specificity": bad}) is None
+    assert resolved_behavior_specificity({"behavior_specificity": 0.2}) == 0.2
+    assert resolved_behavior_purity({"behavior_purity": 0.7}) == 0.7
+
 
 @pytest.mark.parametrize("scores,label,tone", [
     pytest.param({"evaluated": True, "n_items": 10, "n_flagged": 4, "recall": 0.4,
