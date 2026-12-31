@@ -29,7 +29,7 @@ from autofa.preflight.cheating.detector import (
     screen,
 )
 
-VERSION = 4  # bump when screening logic changes outside the hashed patterns
+VERSION = 5  # bump when screening logic changes outside the hashed patterns
 # Everything the judge can read (system prompt included), so a cached verdict is reused only
 # for the same evidence.
 CONTENT = tuple(sorted(DEFAULT_CONTENT_FIELDS))

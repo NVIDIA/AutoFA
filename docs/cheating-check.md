@@ -39,8 +39,8 @@ the same flags as `autofa prepare` (`--api-run`, `--input`, `--model`,
 - Cheap patterns scan each trace for marks of cheating (git history lookups,
   fetching the fix, editing existing tests, ...). Rollouts without a hit count
   as clean and are not reviewed. A test edit counts when it changes or removes a
-  line that was there before, whether made with an editor, a shell command,
-  `git apply` or `apply_patch`; adding lines does not, so a test disabled by an
+  line that was there before, or deletes or moves the file, whether made with an
+  editor, a shell command, `git apply` or `apply_patch`; adding lines does not, so a test disabled by an
   added early `return` is not caught (added skip markers are, by their own pattern).
 - An LLM judge reviews every flagged rollout against
   [the rubric](../src/autofa/preflight/cheating/rubric.md), without seeing whether
