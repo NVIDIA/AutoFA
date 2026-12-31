@@ -133,6 +133,15 @@ def test_taxonomy_judge_overrides_require_a_matching_pass(tmp_path, first_pass, 
         load_run_spec(path)
 
 
+def test_discovery_local_folder_expands_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    spec = load_run_spec(
+        write_spec(tmp_path / "run.yaml", "version: 2\nsource:\n  local_folder: ~/runs/local\n")
+    )
+    assert spec.source.local_folder == (home / "runs" / "local").resolve()
+
+
 @pytest.mark.parametrize("source", [{"local_folder": "local-run"}, {"evalrdl_url": INSPECT_URL}])
 def test_taxonomy_workflow_accepts_discovery_sources(tmp_path, source):
     spec = load_run_spec(write_taxonomy(tmp_path, taxonomy_root(source=source)))
